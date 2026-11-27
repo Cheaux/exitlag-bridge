@@ -99,6 +99,41 @@ tools/install-nfextlag-stub.sh          # START_MODE=demand (default)
 Keeping the baseline matters: several conclusions in this project came from
 diffing behaviour between a clean prefix and the working one.
 
+## ExitLag login challenge stuck on “Loading” on Linux
+
+ExitLag uses Microsoft WebView2 to show its CAPTCHA. Wine can run the Fixed
+Version Runtime, but ExitLag may fail to discover it from the launcher
+environment. Configure the runtime path for `ExitLag.exe` in the Wine registry.
+The WebView2 browser process also uses Wine's built-in graphics DLLs so it can
+render the challenge in a prefix that uses DXVK.
+
+1. Download the **x64 Fixed Version** package from [Microsoft's WebView2 download page](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+2. Extract the CAB with `7z x` into a permanent location outside the checkout.
+3. From the source checkout, run the helper with the extracted folder that
+   contains `msedgewebview2.exe`:
+
+   ```sh
+   tools/configure-exitlag-webview2.sh "/path/to/extracted/WebView2-runtime"
+   ```
+
+   For a Linux installation managed by ExitLag Bridge, use its prefix and Wine:
+
+   ```sh
+   state="${XDG_DATA_HOME:-$HOME/.local/share}/exitlag-bridge"
+   EXITLAG_PREFIX="$state/prefix" EXITLAG_WINE="$state/runtime/bin/wine" \
+     tools/configure-exitlag-webview2.sh "/path/to/extracted/WebView2-runtime"
+   ```
+
+4. Close the stuck challenge and open it again. Complete the CAPTCHA in the
+   official client.
+
+This was verified through sign-in with ExitLag 5.24.0 and WebView2
+157.0.4341.60 on Linux. The setting survives client restarts. Run the helper
+again if you move the runtime or recreate the prefix. Download the runtime
+separately from Microsoft. See the
+[WebView2 policy reference](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-webview-policies#browserexecutablefolder)
+for the per-application runtime setting.
+
 ## What is deliberately not done
 
 - **The system Wine is never modified.** Every fix is project-local or

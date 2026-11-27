@@ -40,6 +40,12 @@ the vendor wizard, review its terms, keep `C:\ExitLag`, and uncheck **Launch
 ExitLag** at the end. Sign in directly in the official dashboard afterward.
 The bridge does not bundle, mirror or automatically download the proprietary client.
 
+## Why does the ExitLag login challenge stay on “Loading” on Linux?
+
+The challenge needs Microsoft WebView2. Follow the
+[Linux WebView2 setup](wine-setup.md#exitlag-login-challenge-stuck-on-loading-on-linux)
+to install Microsoft's runtime and point ExitLag to it in your Wine prefix.
+
 ## What does the NDIS driver error 0x80004001 mean?
 
 The Windows vendor wizard can report that it could not install the NDIS driver.

@@ -5,9 +5,21 @@ reproduces a private ABI (`nfapi`) against a specific build, so an update can
 change what the client expects without any visible symptom until it crashes or
 silently stops being steered.
 
+## Linux client sign-in and startup — 2026-11-27
+
+ExitLag 5.24.0 started, rendered its CAPTCHA and signed in with Wine 11.19
+Staging on x86-64 Linux after [configuring WebView2](wine-setup.md#exitlag-login-challenge-stuck-on-loading-on-linux).
+This was a developer Wine setup. Game routing was outside the scope of this
+test.
+
+ExitLag 5.24.2 passed the static import check but stopped before sign-in with a
+loader dialog reporting “Wrong DLL present” in the same Wine setup. This
+happened with both the vendor DLLs and the bridge shim. Treat a passing import
+check as a starting point and verify startup before switching builds.
+
 ## Client 5.24.0 review — 2026-11-02
 
-The [official download page](https://www.exitlag.com/download) now links to
+At the time of this review, the [official download page](https://www.exitlag.com/download) linked to
 `SetupExitLag-5.24.0-x64.exe`. Its AMD64 application payload was checked against
 the released Mac shim and Wine 11.17 Staging in a separate, account-free prefix.
 
@@ -20,10 +32,8 @@ the released Mac shim and Wine 11.17 Staging in a separate, account-free prefix.
 | Account-free process startup | Stayed running for 45 seconds with Vulkan/basic Qt rendering; no sign-in or game traffic. This was a process-liveness check, not visual dashboard verification. |
 | Login and live game routing | Not tested with 5.24.0; earlier gameplay results do not establish this version's behavior. |
 
-No shim change was required by these import checks. They do not verify callback
-behavior, authentication, route analysis, or a complete game session. Linux
-runtime testing with 5.24.0 remains outstanding. Keep the client version in new
-compatibility reports.
+No shim change was required by these import checks. Keep the client version
+in new compatibility reports. See the later Linux sign-in test above.
 
 The review used extracted AMD64 files rather than completing the graphical
 vendor installer. The installer contains both AMD64 and ARM64 runtime variants;
