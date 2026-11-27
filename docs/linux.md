@@ -70,6 +70,12 @@ desktop's polkit prompt. Sign in directly in the official dashboard with your
 own account and active subscription or trial, select the game and apply its route
 before making a new game connection. No developer routing script is needed.
 
+## Optional: minimize to the tray on Hyprland
+
+On Hyprland, the ExitLag title bar's minimize button may leave the XWayland
+window visible. The [Hyprland tray add-on](hyprland-tray.md) makes the button hide
+ExitLag and adds a desktop tray icon that restores the same running window.
+
 ## Removal and evidence
 
 Quit the bridge, then run `sudo bash ./uninstall.sh` from the extracted archive.
