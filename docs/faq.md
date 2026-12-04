@@ -5,11 +5,13 @@ It uses the official ExitLag Windows client under Wine and a native routing
 backend. [Download installers](https://github.com/Cheaux/exitlag-bridge/releases)
 or read the [full installation guide](../installers/README.md).
 
+ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS. The gameplay results below were recorded with earlier versions. [Compatibility report](compatibility.md).
+
 ## Does ExitLag work on Linux?
 
 World of Warcraft Classic Era gameplay has been verified on **Arch Linux** with
-the original bridge. Use the [same Linux installer and setup guide](linux.md)
-for Arch Linux and Ubuntu 22.04/24.04. The packaged
+the original bridge. The maintainer also played WoW Forever on Linux. Use the
+[same Linux installer and setup guide](linux.md) for Arch Linux and Ubuntu 22.04/24.04. The packaged
 x86_64 Linux app provides graphical setup, exact native
 executable or Wine/Proton-prefix mappings, and a privileged nftables/NFQUEUE
 backend. Ubuntu 22.04 and 24.04 installer checks pass. Game support depends on the
@@ -18,10 +20,8 @@ client's routing callback and the transport; it is not guaranteed for all games.
 ## Can I use ExitLag on a Mac?
 
 The experimental Mac installer targets Apple Silicon and macOS 15+. Actual live
-testing used Apple Silicon and macOS 27.2. WoW Classic Era world gameplay works;
-WoW Forever was verified only through a relayed character-selection connection.
-Forever world entry was unavailable before release. The current Mac adapter is
-WoW-specific, supports IPv4 TCP, and does not implement UDP or IPv6 routing.
+testing used Apple Silicon and macOS 27.2. The maintainer played WoW Classic Era and WoW Forever
+on Mac before ExitLag 5.24.2. The current Mac adapter is WoW-specific, supports IPv4 TCP, and does not implement UDP or IPv6 routing.
 No Intel Mac binary is provided. The Mac installers are unsigned and not notarized.
 
 ## Is ExitLag Bridge free? Do I still need an ExitLag subscription?

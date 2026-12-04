@@ -85,12 +85,13 @@
       </section>
       <section id="games" aria-labelledby="games-heading">
         <h2 id="games-heading">Games tested: what actually worked</h2>
+        <p>ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS with “Wrong DLL present”, so game routing is unavailable on that version. <a href="https://github.com/Cheaux/exitlag-bridge/issues/1">Issue #1</a>.</p>
         <div class="table-wrap"><table>
           <thead><tr><th scope="col">Game / platform</th><th scope="col">Result</th><th scope="col">Observed scope</th></tr></thead>
           <tbody>
             <tr><td>WoW Classic Era · Arch Linux</td><td class="status">Working</td><td>Maintainer-verified gameplay on Arch with the original bridge.</td></tr>
             <tr><td>WoW Classic Era · Mac</td><td class="status">Working</td><td>Stable world gameplay with bidirectional relay traffic.</td></tr>
-            <tr><td>WoW Forever · Mac</td><td class="status">Partial</td><td>Relayed character selection only. World entry was unavailable before release.</td></tr>
+            <tr><td>WoW Forever · Linux and Apple Silicon Mac</td><td class="status">Working</td><td>The maintainer played on both platforms before ExitLag 5.24.2.</td></tr>
             <tr><td>Minecraft Java · Linux</td><td class="status">Unstable</td><td>Traffic relayed, but sessions disconnected.</td></tr>
             <tr><td>Dota 2 / Tibia · Linux</td><td class="status">Detection only</td><td>Traffic recognized; working relay routing was not established.</td></tr>
             <tr><td>PEAK · Arch Linux / Proton</td><td class="status">Community report · relay unverified</td><td>AlexYT18 reported detection, UDP callbacks and lobby creation using his modified fork on November 5, 2026. The observed game-server flow passed through unchanged. <a href="https://github.com/AlexYT18/ExitLag-bridge/pull/1#issuecomment-6654023267">Read Alex’s report</a>.</td></tr>
@@ -108,7 +109,7 @@
       <section id="faq" class="faq" aria-labelledby="faq-heading">
         <h2 id="faq-heading">ExitLag on Linux and Mac: common questions</h2>
         <details open><summary>Does ExitLag work on Linux?</summary><p>WoW Classic Era gameplay has been verified on Arch Linux with the original bridge. Arch users can follow the linked portable setup guide. The shared Linux archive passes install, fresh-runtime, routing-helper and removal checks on Ubuntu 22.04/24.04 and Arch userspace in a disposable container. The container uses the Ubuntu CI host kernel; these checks are separate from gameplay verification. Other games require their own compatibility evidence.</p></details>
-        <details open><summary>Can I use ExitLag on an Apple Silicon Mac?</summary><p>Yes, within the current experimental scope: macOS 15+ on Apple Silicon, with WoW-specific IPv4 TCP routing. Classic Era world gameplay and Forever character selection were verified. Intel, UDP and IPv6 routing are not supported by this Mac release.</p></details>
+        <details open><summary>Can I use ExitLag on an Apple Silicon Mac?</summary><p>Yes, within the current experimental scope: macOS 15+ on Apple Silicon, with WoW-specific IPv4 TCP routing. Classic Era and Forever gameplay both worked on Apple Silicon before ExitLag 5.24.2. Intel, UDP and IPv6 routing are not supported by this Mac release.</p></details>
         <details><summary>Do Arch and Ubuntu use the same Linux installer?</summary><p>Yes. Download the same x86_64 archive for Arch Linux or Ubuntu 22.04/24.04, install the dependencies with pacman or apt, and follow the <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/docs/linux.md">shared Linux setup guide</a>. The optional Ubuntu .deb is an alternative installation method; choose one method at a time.</p></details>
         <details><summary>Where do I choose the ExitLag Windows .exe?</summary><p>Open ExitLag Bridge after installation. Click <strong>Download from ExitLag</strong> to open the official website, then <strong>Choose installer…</strong> to select the downloaded Windows executable. The bridge does not bundle or automatically download the proprietary client.</p></details>
         <details><summary>Is ExitLag Bridge free?</summary><p>The bridge's own code is free under GPL-3.0-only. The official ExitLag client and your own valid account with an active subscription or trial are still required. No accounts or service access bypass are supplied.</p></details>

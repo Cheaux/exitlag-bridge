@@ -32,10 +32,10 @@ Use the linked compatibility record for precise results.
 ## Scope and evidence
 
 WoW Classic Era gameplay was maintainer-verified on Arch Linux and observed working on
-Apple Silicon Mac. Mac WoW Forever testing reached relayed character selection
-only; world entry was unavailable before release. Earlier native Linux Minecraft
-Java sessions relayed traffic but disconnected. Dota 2 and Tibia have detection
-evidence only. Other games are untested.
+Apple Silicon Mac. The maintainer played WoW Forever on both Linux and Apple Silicon Mac
+before ExitLag 5.24.2. That version stops before sign-in under Wine on both platforms.
+Earlier native Linux Minecraft Java sessions relayed traffic but disconnected.
+Dota 2 and Tibia have detection evidence only. Other games are untested.
 
 The same Linux archive passes installer lifecycle checks on Ubuntu 22.04/24.04
 and Arch userspace in an official disposable container on an Ubuntu CI host kernel.

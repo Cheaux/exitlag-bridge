@@ -10,11 +10,13 @@ import checks and fresh-prefix configuration on macOS. A separate
 verified 5.24.0 sign-in with WebView2. The game results below cover the versions
 recorded in their respective tests.
 
+ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS with “Wrong DLL present”, so game routing is unavailable on that version. [Issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1).
+
 | Game | Platform | Recorded result | Tested scope |
 |---|---|---|---|
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
-| World of Warcraft Forever | macOS / Apple Silicon | Partial | Relayed character-selection connection; world entry was unavailable before release. |
+| World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working | The maintainer played on both platforms before the ExitLag 5.24.2 update. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
 | Tibia | Native Linux | Detection only | In-world flows recognized; no redirect was supplied in the recorded test. |

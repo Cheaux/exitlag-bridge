@@ -214,7 +214,7 @@ func readStatus() -> Status? {
                 } else {
                 Text("Choose your game and apply its routes in the ExitLag dashboard, then launch the game.")
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Tested: WoW Classic Era · Forever character selection")
+                Text("WoW Classic Era and Forever gameplay worked before ExitLag 5.24.2.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let active = launcher.status?.relay_active, active > 0 {

@@ -72,11 +72,13 @@ the official dashboard directly and keeps optional status in the menu bar.
 
 ## Games tested
 
+ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS with “Wrong DLL present”, so game routing is unavailable on that version. [Issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1).
+
 | Game | Platform | Recorded result | Tested scope |
 |---|---|---|---|
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
-| World of Warcraft Forever | macOS / Apple Silicon | Partial | Relayed character-selection connection; world entry was unavailable before release. |
+| World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working | The maintainer played on both platforms before the ExitLag 5.24.2 update. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
 | Tibia | Native Linux | Detection only | In-world flows recognized; no redirect was supplied in the recorded test. |
@@ -91,7 +93,7 @@ See [compatibility and evidence](docs/compatibility.md) for limits and use the
 
 ## macOS compatibility bridge
 
-An experimental native Mac launcher and TCP routing backend now live in [`macos/`](macos/README.md). The launcher opens the official ExitLag dashboard directly and keeps optional routing status in the menu bar. Classic Era world routing and Forever character-selection routing have been validated. The current Mac adapter is WoW-specific; it does not implement UDP or IPv6 routing.
+An experimental native Mac launcher and TCP routing backend now live in [`macos/`](macos/README.md). The launcher opens the official ExitLag dashboard directly and keeps optional routing status in the menu bar. Classic Era and Forever gameplay both worked on Apple Silicon before ExitLag 5.24.2. The current Mac adapter is WoW-specific; it does not implement UDP or IPv6 routing.
 
 The release-preparation installers provide fresh setup on macOS and Linux. Users download the official Windows `.exe` from ExitLag, choose it in the bridge, and complete the vendor wizard themselves. Wine is downloaded separately from pinned upstream releases and checked by SHA-256. No proprietary client or account state is bundled. See [`installers/README.md`](installers/README.md) for packages, requirements, validation limits and removal.
 

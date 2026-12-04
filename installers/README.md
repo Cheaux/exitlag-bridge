@@ -38,9 +38,9 @@ install it through Apple's own system prompt and review Apple's terms yourself.
 
 The downloadable Mac beta is arm64 for Apple Silicon. It supports one installation user, macOS 15+, and the standard
 `/Applications/World of Warcraft` paths for Classic Era and Forever. Current
-live-game evidence is Apple Silicon/macOS 27.2. Intel builds, reboot/sleep
-recovery, and Forever world entry still need validation. Forever has only been
-verified through character selection.
+live-game evidence is Apple Silicon/macOS 27.2. The maintainer played Forever on both Mac and Linux
+before ExitLag 5.24.2. That client version currently stops before sign-in under
+Wine on both platforms. Intel builds and reboot/sleep recovery still need validation.
 
 The [Mac uninstall package](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.1/ExitLag-Bridge-Uninstall-0.4.1-alpha.1-macos-arm64.pkg) removes the program and administrator helper,
 after quitting the bridge. It preserves the private Wine prefix and account data.

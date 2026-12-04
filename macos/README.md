@@ -50,8 +50,10 @@ Live window testing used Wine 11.17 and ExitLag 5.23.3.
 | Game | Evidence | Scope |
 |---|---|---|
 | World of Warcraft Classic Era | Verified | In-world TCP relay traffic and stable gameplay |
-| World of Warcraft Forever | Partial | Character-selection TCP relay traffic; world entry unavailable before release |
+| World of Warcraft Forever | Working | The maintainer played on Apple Silicon before ExitLag 5.24.2. |
 | Other games | Untested / not implemented | The current Mac adapter supports these two exact game identities |
+
+ExitLag 5.24.2 stops before sign-in under Wine, so routing is currently unavailable with that client. [Compatibility report](../docs/compatibility.md).
 
 The Mac backend currently handles IPv4 TCP only. UDP and IPv6 game redirection are not implemented. Native process attribution uses exact executable paths; a matching game label in the dashboard alone does not prove routing.
 
