@@ -2,6 +2,12 @@
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 source="$here/.."
+for component in nfapi.dll nfextlag.sys iphlpapi.dll powrprof.dll; do
+  if [[ ! -s "$source/../installers/payloads/client-5.25.0/$component" ]]; then
+    echo 'Rebuild the Mac payloads with installers/build_runtime.py before packaging.' >&2
+    exit 1
+  fi
+done
 out="${EXITLAG_MAC_OUTPUT:-$here/dist}"
 mkdir -p "$out"
 app_identity="${EXITLAG_APP_SIGN_IDENTITY:-}"
@@ -69,7 +75,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>ExitLag Bridge</string>
 <key>CFBundleDisplayName</key><string>ExitLag Bridge</string>
 <key>CFBundleIconFile</key><string>BridgeIcon</string>
-<key>CFBundleVersion</key><string>40110</string>
+<key>CFBundleVersion</key><string>40111</string>
 <key>CFBundleShortVersionString</key><string>0.4.1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSMultipleInstancesProhibited</key><true/>

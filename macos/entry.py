@@ -5,6 +5,8 @@ import runpy
 import sys
 
 here = Path(__file__).resolve().parent
+# A per-user install can be writable. Keep Python caches out of the signed app.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(here))
 if os.geteuid() == 0:
     if len(sys.argv) != 3 or sys.argv[1] != '--uid' or not sys.argv[2].isdecimal():

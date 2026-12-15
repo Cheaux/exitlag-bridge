@@ -13,7 +13,9 @@ import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = '0.4.0'
+sys.path.insert(0, str(ROOT / 'installers'))
+from bridge_setup.core import VERSION
+
 FILES = ('backend/exitlag-netd', 'backend/run-tcp-redirect.sh', 'backend/runtime-guard.sh',
          'backend/nft-setup.sh', 'backend/nft-teardown.sh', 'installers/linux/app.py',
          'installers/linux/run_root.py', 'installers/setup.py', 'LICENSE', 'THIRD_PARTY.md',
@@ -56,6 +58,9 @@ Exec=/usr/bin/python3 -I {prefix}/installers/linux/app.py --quit
 
 
 def main():
+    # Distributions with user-private groups commonly default to umask 0002.
+    # A group-writable program root is correctly rejected by run_root.py.
+    os.umask(0o022)
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -77,11 +82,24 @@ Architecture: amd64
 Maintainer: ExitLag Bridge contributors
 Section: games
 Priority: optional
-Depends: python3 (>= 3.10), python3-tk, nftables, libmnl0, policykit-1, curl, ca-certificates, libfreetype6, libx11-6, libxext6, libxrender1, libxrandr2, libxcursor1, libxi6, libxinerama1, libxxf86vm1, libgl1, libvulkan1, fontconfig, libdbus-1-3, libudev1, libasound2 | libasound2t64, libgnutls30 | libgnutls30t64
+Depends: python3 (>= 3.10), python3-tk, nftables, libmnl0, pkexec | policykit-1, curl, ca-certificates, libfreetype6, libx11-6, libxext6, libxrender1, libxrandr2, libxcursor1, libxi6, libxinerama1, libxxf86vm1, libgl1, libvulkan1, fontconfig, libdbus-1-3, libudev1, libasound2 | libasound2t64, libgnutls30 | libgnutls30t64
 Description: Unofficial ExitLag compatibility bridge
  Requires a separately downloaded official ExitLag installer and account.
  The proprietary client and account data are not included.
 ''')
+    (control / 'postinst').write_text('''#!/bin/sh
+set -eu
+# dpkg preserves the existing directory mode across upgrades. Correct only
+# the root:root 0775 top-level folder created by older umask-0002 builds.
+root=/usr/lib/exitlag-bridge
+if [ "$1" = configure ] && [ -d "$root" ] && [ ! -L "$root" ] &&
+   [ "$(stat -c '%u:%g:%a' "$root")" = 0:0:775 ] &&
+   ! dpkg-statoverride --list "$root" >/dev/null; then
+  chmod g-w "$root"
+fi
+exit 0
+''')
+    (control / 'postinst').chmod(0o755)
     (control / 'prerm').write_text('''#!/bin/sh
 set -eu
 if pgrep -f '/usr/lib/exitlag-bridge/installers/linux/(app|run_root).py' >/dev/null; then

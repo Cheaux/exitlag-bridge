@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installers'))
 import client_app
+import client_entry
 import client_icon
 
 
@@ -35,6 +36,64 @@ class ClientApplication(unittest.TestCase):
             self.assertEqual((app / 'Contents/Resources/client.json').stat().st_mode & 0o777, 0o600)
             self.assertEqual((app / 'Contents/MacOS/ExitLag').stat().st_mode & 0o777, 0o700)
             client_app.prepare_client_app(state, exe, '/Applications/ExitLag Bridge.app')
+
+    def test_dashboard_renderer_fallback_preserves_wine_launch(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(client_app.subprocess, 'run'):
+            state, exe = self.fixture(folder)
+            app = client_app.prepare_client_app(state, exe, '/Applications/ExitLag Bridge.app')
+            entry = app / 'Contents/MacOS/ExitLag'
+            for flags, backend in (([], 'opengl'), (['--vulkan'], 'vulkan')):
+                with self.subTest(backend=backend), \
+                        mock.patch.object(client_entry, '__file__', str(entry)), \
+                        mock.patch.object(sys, 'argv', [str(entry), '--bridge-launch', *flags]), \
+                        mock.patch.object(os, 'chdir'), mock.patch.object(os, 'dup2'), \
+                        mock.patch.object(os, 'execve') as execute:
+                    client_entry.main()
+                wine, arguments, environment = execute.call_args.args
+                self.assertEqual(wine, str(state.resolve() / 'runtime/bin/wine'))
+                self.assertEqual(arguments, ['wine', str(exe.resolve())])
+                self.assertEqual(environment['WINEPREFIX'], str(state.resolve() / 'prefix'))
+                self.assertEqual(environment['QSG_RHI_BACKEND'], backend)
+                self.assertEqual(environment.get('QT_OPENGL'), 'software' if backend == 'opengl' else None)
+                self.assertEqual(environment['EXITLAG_MACOS_SAFE_QT_TIMERS'], '1')
+
+    def test_udp_diagnostic_requires_its_own_private_file(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(client_app.subprocess, 'run'):
+            state, exe = self.fixture(folder)
+            app = client_app.prepare_client_app(state, exe, '/Applications/ExitLag Bridge.app')
+            entry = app / 'Contents/MacOS/ExitLag'
+            trial = state / '.udp-trial'
+            proof = trial / 'session.token'
+
+            def environment():
+                with mock.patch.object(client_entry, '__file__', str(entry)), \
+                        mock.patch.object(sys, 'argv', [str(entry), '--bridge-launch']), \
+                        mock.patch.dict(os.environ, EXITLAG_NFAPI_TRACE='1', EXITLAG_MAC_UDP_TOKEN='inherited'), \
+                        mock.patch.object(os, 'chdir'), mock.patch.object(os, 'dup2'), \
+                        mock.patch.object(os, 'execve') as execute:
+                    client_entry.main()
+                values = execute.call_args.args[2]
+                self.assertNotIn('EXITLAG_NFAPI_TRACE', values)
+                self.assertEqual(values['EXITLAG_NETD'], '127.0.0.1:51900')
+                return values.get('EXITLAG_MAC_UDP_TOKEN')
+
+            self.assertIsNone(environment())
+            trial.mkdir(mode=0o700)
+            proof.write_text('0' * 64)
+            proof.chmod(0o600)
+            self.assertEqual(environment(), 'Z:' + str(proof.resolve()))
+            proof.chmod(0o644)
+            self.assertIsNone(environment())
+            proof.chmod(0o600)
+            trial.chmod(0o755)
+            self.assertIsNone(environment())
+            trial.chmod(0o700)
+            saved = proof.rename(trial / 'other')
+            proof.symlink_to(saved.name)
+            self.assertIsNone(environment())
+            proof.unlink()
+            os.link(saved, proof)
+            self.assertIsNone(environment())
 
     def test_unrelated_application_is_preserved(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -106,6 +165,38 @@ class ClientApplication(unittest.TestCase):
 
 
 class ClientIconResources(unittest.TestCase):
+    @staticmethod
+    def retina_icns():
+        images = b''.join(struct.pack('>4sI', kind, 16) + b'\x89PNG\r\n\x1a\n'
+                           for kind in (b'ic07', b'ic08', b'ic09', b'ic10'))
+        return struct.pack('>4sI', b'icns', len(images) + 8) + images
+
+    def test_svg_less_update_keeps_private_retina_mark(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(client_icon, 'client_logo_svg', return_value=None), \
+                mock.patch.object(client_icon, 'client_ico') as fallback:
+            previous = Path(folder) / 'ClientIcon.icns'
+            previous.write_bytes(self.retina_icns())
+            previous.chmod(0o600)
+            self.assertEqual(client_icon.client_icns('client.exe', previous), self.retina_icns())
+            fallback.assert_not_called()
+
+    def test_old_single_size_or_malformed_icons_are_not_retained(self):
+        with tempfile.TemporaryDirectory() as folder:
+            icon = Path(folder) / 'ClientIcon.icns'
+            for data in (b'icns', self.retina_icns()[:-1],
+                         struct.pack('>4sI4sI', b'icns', 16, b'ic08', 0),
+                         struct.pack('>4sI', b'icns', 24) + self.retina_icns()[24:40]):
+                icon.write_bytes(data)
+                icon.chmod(0o600)
+                self.assertIsNone(client_icon.previous_icon(icon))
+            icon.write_bytes(self.retina_icns())
+            link = Path(folder) / 'link'
+            link.symlink_to(icon)
+            self.assertIsNone(client_icon.previous_icon(link))
+            icon.chmod(0o644)
+            self.assertIsNone(client_icon.previous_icon(icon))
+
     def fixture(self):
         # Resource directories: icon -> id -> language, group -> id -> language.
         data = bytearray(1024)

@@ -3,6 +3,57 @@
 An ExitLag dashboard entry does not prove traffic is being relayed. Keep user
 reports, automated tests and observed game connections distinct.
 
+## ExitLag 5.25.0 source build
+
+The 0.4.1 source build checks the official x64 executable against SHA-256
+`fae78b8b0cefce21843442ef5855ef40ddafd00d0b6a2f586ec7009703f5f217`.
+It selects matching compatibility components for Wine 11.17 and leaves the
+official executable unchanged. Older public installer links predate this build.
+
+**Linux game routing is untested with ExitLag 5.25.0.** The checks below
+ran in x86_64 VMs. Testing on the maintainer’s Linux PC is pending.
+
+| QEMU guest | Bridge package | Client startup | Isolated transport checks |
+|---|---|---|---|
+| Ubuntu 26.10, kernel 7.3 | 0.4.1 Debian package | Passed | TCP, reused TCP connections, UDP observation and test steering passed |
+| Ubuntu 26.04.1 LTS, kernel 7.0 | Same Debian package | Passed | Same checks passed |
+| Arch Linux, kernel 7.3.8 | 0.4.1 portable archive | Passed | Same checks passed |
+| Ubuntu 24.04.5, kernel 6.8 | Earlier Debian build | Passed | Same checks passed |
+| Ubuntu 22.04.5, kernel 5.15 | Earlier Debian build | Passed with Mesa software rendering | Same checks passed |
+
+The current packages use the same x86_64 helper built on Ubuntu 22.04.
+Using an older glibc for compilation lets newer systems run the same binary.
+Ubuntu 26.10 could not install the original package because its repositories
+lacked `policykit-1`. Declaring `pkexec | policykit-1` fixed the installation.
+
+Each VM ran its own kernel. The tests used separate Wine prefixes and stock
+client files from the official installer. On Ubuntu 24.04, the updated
+components resolved the DLL import error seen with the original configuration.
+
+Closing a launcher during startup used to leave an nftables table behind if
+the kernel committed it just before the shell recorded ownership. The Linux
+runner now defers shutdown until it knows whether the transaction succeeded.
+The [interruption test](../tests/test-runner-interrupt.py) passed against the
+installed packages on Ubuntu 26.10, 26.04 LTS and Arch. It also checked that
+a pre-existing table survived a refused start.
+
+A separate test opened two simultaneous TCP streams from macOS through
+private SSH forwards into Ubuntu 26.10, 26.04 LTS and Arch. The Mac required
+the selected PID and executable. A second process using that executable was
+rejected on both ports.
+The installed Linux helper used synthetic callbacks in a network namespace
+with no external interface. All 540 echoes per VM returned intact over three
+connection cycles. This checks the path to the guest and back. It yields no
+measurement of live ExitLag or WoW latency.
+
+While both streams were active, an optional lab test passed 140 datagrams per
+VM over a separate SSH channel. The Linux helper handled the callbacks against
+a synthetic peer on UDP port 29503. A second sender was refused. The channel
+preserves packet boundaries, but a delayed SSH write can delay later packets.
+This experiment is separate from the normal TCP-only launcher.
+
+## Game results by client version
+
 Client versions are a separate compatibility boundary. The
 [5.24.0 review](exitlag-updates.md#client-5240-review--2026-11-02) records static
 import checks and fresh-prefix configuration on macOS. A separate
@@ -10,20 +61,23 @@ import checks and fresh-prefix configuration on macOS. A separate
 verified 5.24.0 sign-in with WebView2. The game results below cover the versions
 recorded in their respective tests.
 
-ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS with “Wrong DLL present”, so game routing is unavailable on that version. [Issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1).
+ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
+[Issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1) tracks that startup error.
 
 | Game | Platform | Recorded result | Tested scope |
 |---|---|---|---|
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
-| World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working | The maintainer played on both platforms before the ExitLag 5.24.2 update. |
+| World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
+| World of Warcraft Forever | Linux, ExitLag 5.25.0 | Untested | Live game routing still needs a test on a physical Linux PC. |
+| World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The Mac bridge relayed IPv4 TCP in the world. A separate UDP connection went directly to the server. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
 | Tibia | Native Linux | Detection only | In-world flows recognized; no redirect was supplied in the recorded test. |
 | PEAK | Arch Linux / Proton Experimental | Community report — relay unverified | AlexYT18 reported detection, UDP callbacks and lobby creation in his modified fork on November 5, 2026. The observed game-server flow passed through unchanged. [Report](https://github.com/AlexYT18/ExitLag-bridge/pull/1#issuecomment-6654023267). |
 | Other games | Linux / macOS | Untested | Community reports and pull requests are welcome. |
 
-**Arch Linux is the maintainer's verified Linux gameplay platform.** The
+**The original Arch Linux bridge was tested in live gameplay before ExitLag 5.24.2.** The
 [Arch setup guide](arch-linux.md) uses the shared Linux portable installer.
 Automated packaging checks are separate from gameplay: Ubuntu 22.04 and 24.04
 cover clean Wine/WMI setup, installed first-run UI, ownership checks, UID-scoped
@@ -62,9 +116,8 @@ The current Mac adapter recognizes Classic Era and Forever at the standard WoW
 installation paths and supports IPv4 TCP only. Linux uses exact executable or
 Wine-prefix mappings; UDP/IPv6 experiments do not imply support for every game.
 
-The first public version should be labelled experimental. Reboot/sleep recovery,
-Intel Macs, a second Mac and a complete fresh graphical Linux install/login/game
-session remain useful follow-up tests. They are not claimed as completed.
+Further tests include reboot and sleep recovery, additional Macs and a full
+game session on physical Linux hardware with ExitLag 5.25.0.
 
 Use the game-compatibility issue template for new reports. Include the exact game
 build, OS/architecture, client/Wine versions, tested stage, observed relay traffic

@@ -63,7 +63,7 @@ def prepare_client_app(state, executable, bridge_app):
                 # inactive plug-in and Finder icon already preserve alpha.
                 LSUIElement=False, NSHighResolutionCapable=True)
     try:
-        icon = client_icns(executable)
+        icon = client_icns(executable, previous=app / 'Contents/Resources/ClientIcon.icns')
     except (OSError, ValueError, struct.error, subprocess.SubprocessError):
         # An icon extraction failure must not stop routing or client startup.
         fallback = Path(bridge_app) / 'Contents/Resources/BridgeIcon.icns'

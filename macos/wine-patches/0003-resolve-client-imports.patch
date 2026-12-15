@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Wine 11.17 x64. Resolve network and power imports before the client starts.
+# Unsupported tuning operations must never report a successful system change.
+--- a/dlls/iphlpapi/iphlpapi.spec
++++ b/dlls/iphlpapi/iphlpapi.spec
+@@ -68,4 +68,5 @@
+ @ stub FlushIpNetTableFromStack
+ #@ stub FlushIpPathTable
++@ stdcall FreeInterfaceDnsSettings( ptr )
+ @ stdcall FreeMibTable( ptr )
+ @ stdcall GetAdapterIndex( wstr ptr )
+@@ -98,4 +99,5 @@
+ @ stub GetIfTableFromStack
+ @ stub GetIgmpList
++@ stdcall -arch=win64 GetInterfaceDnsSettings( ptr ptr )
+ @ stdcall GetInterfaceInfo( ptr ptr )
+ #@ stub GetInvertedIfStackTable
+@@ -126,6 +128,6 @@
+ @ stdcall GetOwnerModuleFromTcp6Entry( ptr long ptr ptr )
+ @ stdcall GetOwnerModuleFromTcpEntry( ptr long ptr ptr )
+-#@ stub GetOwnerModuleFromUdp6Entry
+-#@ stub GetOwnerModuleFromUdpEntry
++@ stdcall GetOwnerModuleFromUdp6Entry( ptr long ptr ptr )
++@ stdcall GetOwnerModuleFromUdpEntry( ptr long ptr ptr )
+ @ stdcall GetPerAdapterInfo( long ptr ptr )
+ @ stdcall GetPerTcp6ConnectionEStats( ptr long ptr long long ptr long long ptr long long )
+@@ -165,5 +167,5 @@
+ @ stdcall if_nametoindex(str) IPHLP_if_nametoindex
+ #@ stub InitializeIpForwardEntry
+-#@ stub InitializeIpInterfaceEntry
++@ stdcall InitializeIpInterfaceEntry( ptr )
+ #@ stub InitializeUnicastIpAddressEntry
+ #@ stub InternalCleanupPersistentStore
+@@ -263,5 +265,5 @@
+ @ stdcall _PfUnBindInterface@4(long) PfUnBindInterface
+ #@ stub register_icmp
+-#@ stub ResolveIpNetEntry2
++@ stdcall ResolveIpNetEntry2( ptr ptr )
+ #@ stub ResolveNeighbor
+ #@ stub RestoreMediaSense
+@@ -272,8 +274,9 @@
+ @ stdcall SetIfEntry( ptr )
+ @ stub SetIfEntryToStack
++@ stdcall -arch=win64 SetInterfaceDnsSettings( ptr ptr )
+ #@ stub SetIpForwardEntry2
+ @ stdcall SetIpForwardEntry( ptr )
+ @ stub SetIpForwardEntryToStack
+-#@ stub SetIpInterfaceEntry
++@ stdcall SetIpInterfaceEntry( ptr )
+ @ stub SetIpMultihopRouteEntryToStack
+ #@ stub SetIpNetEntry2
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -5388,2 +5388,47 @@
+     return ERROR_SUCCESS;
+ }
++
++DWORD WINAPI GetOwnerModuleFromUdp6Entry(PMIB_UDP6ROW_OWNER_MODULE entry, TCPIP_OWNER_MODULE_INFO_CLASS class,
++                                        void *buffer, DWORD *size)
++{
++    if (!entry || !size || (!buffer && *size)) return ERROR_INVALID_PARAMETER;
++    return get_owner_module_from_pid(class, buffer, size, entry->dwOwningPid);
++}
++
++DWORD WINAPI GetOwnerModuleFromUdpEntry(PMIB_UDPROW_OWNER_MODULE entry, TCPIP_OWNER_MODULE_INFO_CLASS class,
++                                       void *buffer, DWORD *size)
++{
++    if (!entry || !size || (!buffer && *size)) return ERROR_INVALID_PARAMETER;
++    return get_owner_module_from_pid(class, buffer, size, entry->dwOwningPid);
++}
++
++void WINAPI InitializeIpInterfaceEntry(MIB_IPINTERFACE_ROW *row)
++{
++    if (row) memset(row, 0, sizeof(*row));
++}
++
++/* The Mac bridge never edits host adapter or DNS settings. */
++DWORD WINAPI SetIpInterfaceEntry(MIB_IPINTERFACE_ROW *row)
++{
++    return row ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
++}
++
++DWORD WINAPI ResolveIpNetEntry2(MIB_IPNET_ROW2 *row, const SOCKADDR_INET *src)
++{
++    return row ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
++}
++
++DWORD WINAPI GetInterfaceDnsSettings(GUID iface, void *settings)
++{
++    return settings ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
++}
++
++DWORD WINAPI SetInterfaceDnsSettings(GUID iface, const void *settings)
++{
++    return settings ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
++}
++
++void WINAPI FreeInterfaceDnsSettings(void *settings)
++{
++    /* GetInterfaceDnsSettings allocates no storage. */
++}
+--- a/dlls/powrprof/powrprof.spec
++++ b/dlls/powrprof/powrprof.spec
+@@ -13,4 +13,5 @@
+ @ stdcall PowerDeterminePlatformRole ()
+ @ stdcall PowerDeterminePlatformRoleEx(long)
++@ stdcall PowerDuplicateScheme(ptr ptr ptr)
+ @ stdcall PowerEnumerate(long ptr ptr long long ptr ptr)
+ @ stdcall PowerGetActiveScheme (ptr ptr)
+@@ -25,4 +26,6 @@
+ @ stdcall PowerReadACValueIndex(ptr ptr ptr ptr ptr)
+ @ stdcall PowerWriteACValueIndex(ptr ptr ptr ptr long)
++@ stdcall PowerWriteDCValueIndex(ptr ptr ptr ptr long)
++@ stdcall PowerWriteFriendlyName(ptr ptr ptr ptr ptr long)
+ @ stdcall ReadGlobalPwrPolicy (ptr)
+ @ stdcall ReadProcessorPwrScheme (long ptr)
+--- a/dlls/powrprof/powrprof.c
++++ b/dlls/powrprof/powrprof.c
+@@ -413,2 +413,17 @@
+     return TRUE;
+ }
++
++DWORD WINAPI PowerDuplicateScheme(HKEY key, const GUID *scheme, GUID **dest)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++DWORD WINAPI PowerWriteDCValueIndex(HKEY key, const GUID *scheme, const GUID *subgroup, const GUID *setting, DWORD index)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++DWORD WINAPI PowerWriteFriendlyName(HKEY key, const GUID *scheme, const GUID *subgroup, const GUID *setting, UCHAR *buf, DWORD size)
++{
++    return ERROR_NOT_SUPPORTED;
++}

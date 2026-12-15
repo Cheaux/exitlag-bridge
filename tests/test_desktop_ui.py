@@ -27,5 +27,26 @@ with tempfile.TemporaryDirectory(prefix='desktop setup ') as temporary:
         assert desktop.message.get().startswith('Setup stopped:'), desktop.message.get()
         assert not (state / 'runtime').exists()
         assert desktop.helper is None and desktop.client is None
+        # Exercise a client updated between setup and launch. No real client,
+        # authorization agent, or elevated command runs in this test.
+        fake = state / 'prefix/drive_c/ExitLag/ExitLag.exe'
+        fake.parent.mkdir(parents=True)
+        fake.write_bytes(b'fixture')
+        (state / 'games.map').write_text('/usr/bin/sleep\tC:\\Games\\Game.exe\n')
+        with mock.patch.object(desktop, 'configured', return_value=True), \
+                mock.patch.object(app, 'Setup') as setup, \
+                mock.patch.object(app, 'install_client_compat', return_value='preserved') as check, \
+                mock.patch.object(app.subprocess, 'Popen', side_effect=FileNotFoundError('pkexec')) as launch:
+            desktop.launch()
+            check.assert_called_once_with(state, fake, root / 'installers/payloads')
+            setup.return_value.lock.assert_called_once()
+            launch.assert_not_called()
+            assert 'preserved' in desktop.message.get() and desktop.lock is None
+            assert not (state / 'desktop.lease').exists()
+            check.return_value = 'installed'
+            desktop.launch()
+            assert launch.call_args.args[0][0] == 'pkexec'
+            assert 'pkexec' in desktop.message.get() and desktop.lock is None
+            assert not (state / 'desktop.lease').exists()
         desktop.close()
 print('Installed desktop first-run and invalid-installer rejection passed; no vendor, root routing or account used.')

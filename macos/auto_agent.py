@@ -157,9 +157,32 @@ def stop_clients(executable):
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
 
 
-def start_client(executable, log):
+def reset_client_runtime(log):
+    # A crash can leave Wine services wedged even though the client PID exited.
+    # The dedicated prefix contains only ExitLag and its bridge companions.
+    environment = os.environ.copy()
+    environment.update(WINEPREFIX=str(STATE / 'prefix'), WINEDEBUG='-all')
+    wineserver = str(STATE / 'runtime/bin/wineserver')
+    subprocess.run([wineserver, '-k'], env=environment, stdin=subprocess.DEVNULL,
+                   stdout=log, stderr=log, timeout=10)
+    # There may be no server left to signal. Always confirm it has exited.
+    subprocess.run([wineserver, '-w'], env=environment, stdin=subprocess.DEVNULL,
+                   stdout=log, stderr=log, check=True, timeout=15)
+
+
+def start_client(executable, log, *, alternate_renderer=False):
     from client_app import prepare_client_app
+    from bridge_setup.client_compat import install_client_compat
     from window_driver import install_window_driver
+    profile = 'unsupported'
+    if (HERE / 'payloads').is_dir():
+        profile = install_client_compat(STATE, executable, HERE / 'payloads')
+        if profile == 'preserved':
+            print('Client compatibility skipped because the private components were modified', flush=True)
+    # The 5.25.0 dashboard crashed during a Qt animation on software OpenGL.
+    # Other clients retain software rendering first for reliable Dock restore.
+    matched = profile in ('installed', 'current')
+    use_vulkan = matched != alternate_renderer
     try:
         result = install_window_driver(STATE, HERE / 'window-driver')
         if result == 'preserved':
@@ -182,9 +205,33 @@ def start_client(executable, log):
     subprocess.run([str(STATE / 'runtime/bin/wine'), 'cmd.exe', '/d', '/c', 'exit', '0'],
                    env=environment, cwd=STATE, stdin=subprocess.DEVNULL,
                    stdout=log, stderr=log, check=True, timeout=45)
-    return subprocess.Popen(['/usr/bin/open', '-n', '-a', str(app), '--args', '--bridge-launch'],
-                            cwd=STATE, stdin=subprocess.DEVNULL,
+    arguments = ['/usr/bin/open', '-n', '-a', str(app), '--args', '--bridge-launch']
+    if use_vulkan:
+        arguments.append('--vulkan')
+    return subprocess.Popen(arguments, cwd=STATE, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=log, start_new_session=True)
+
+
+def close_companions(companions):
+    for native, companion in companions.items():
+        name = 'forever' if '/_forever_/' in native else 'era'
+        (STATE / f'auto-companion-{name}.json').unlink(missing_ok=True)
+        companion.close()
+    companions.clear()
+
+
+class RelayProgress:
+    """Read live TCP counters, including on Macs with the previous helper."""
+    def __init__(self):
+        self.baseline = 0
+
+    def received(self, service):
+        if not service:
+            return 0
+        total = service.get('bytes_received', 0)
+        if not service.get('relay_active') or total < self.baseline:
+            self.baseline = total if not service.get('relay_active') else 0
+        return service.get('active_bytes_received', total - self.baseline)
 
 
 def native_pids(resolver):
@@ -238,6 +285,7 @@ def main():
     os.fchmod(log_fd, 0o600)
     log = os.fdopen(log_fd, 'ab', buffering=0)
     startup = ClientStartup(STATE)
+    progress = RelayProgress()
     lease = Lease(args.parent)
     try:
         while not STOPPING and alive(args.parent):
@@ -249,6 +297,7 @@ def main():
                     service = None
             except (OSError, ValueError, KeyError):
                 pass
+            received = progress.received(service)
             stage, message = 'starting', 'Starting ExitLag'
             if not service:
                 stage, message = 'setup', 'Install ExitLag Mac Setup.pkg to enable automatic routing'
@@ -275,7 +324,9 @@ def main():
                 if action == 'retry':
                     publish_status(dict(stage='starting', message='Retrying ExitLag startup', updated_at=time.time()))
                     print('ExitLag startup crash detected; retry %d/2' % startup.retries, flush=True)
-                    client = start_client(executable, log)
+                    reset_client_runtime(log)
+                    close_companions(companions)
+                    client = start_client(executable, log, alternate_renderer=startup.retries == 1)
                     startup.launched()
                     continue
                 if action == 'failed':
@@ -308,21 +359,19 @@ def main():
                             failures[native] = time.monotonic() + 4
                 stage, message = service['stage'], service['message']
                 if service.get('relay_active'):
-                    message = 'WoW traffic is flowing through ExitLag'
+                    message = ('WoW TCP traffic is flowing through ExitLag' if received
+                               else 'Waiting for the game server to respond through ExitLag')
                 elif service.get('stage') == 'ready' and companions:
                     message = 'Ready · reconnect your character to route a new connection'
             value = dict(stage=stage, message=message, updated_at=time.time(), client_pid=client_pid, games=[
                 'Forever' if '/_forever_/' in native else 'Classic Era' for native in companions],
                 routing=bool(service and service.get('routing')), relay_active=(service or {}).get('relay_active', 0),
-                bytes_received=(service or {}).get('bytes_received', 0))
+                bytes_received=received)
             publish_status(value)
             time.sleep(.5)
     finally:
         lease.close()
-        for native, companion in companions.items():
-            name = 'forever' if '/_forever_/' in native else 'era'
-            (STATE / f'auto-companion-{name}.json').unlink(missing_ok=True)
-            companion.close()
+        close_companions(companions)
         if client is not None:
             stop_clients(executable)
         log.close()

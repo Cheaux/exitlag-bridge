@@ -3,11 +3,16 @@
 Run the official ExitLag Windows client on **Arch Linux**, **Ubuntu** and **Apple Silicon Mac**
 with this unofficial, open-source compatibility bridge. ExitLag Bridge provides
 graphical installers, a Wine compatibility layer and native game-traffic routing.
-World of Warcraft Classic Era gameplay has been verified on both platforms;
-other games have the specific results listed below.
+Earlier versions supported World of Warcraft Classic Era gameplay on both platforms.
+
+> **Linux testing for ExitLag 5.25.0**
+>
+> Bridge 0.4.1 started successfully in Arch Linux and Ubuntu VMs. I haven’t
+> tested live game routing with this version yet. I’ll test it on my Linux PC
+> when I have access to it again. [VM test results](docs/compatibility.md#exitlag-5250-source-build)
 
 [Project website](https://cheaux.github.io/exitlag-bridge/) ·
-[Choose your download](https://cheaux.github.io/exitlag-bridge/#downloads) ·
+[Get the current build](#install-exitlag-bridge-on-linux-or-mac) ·
 [Install and uninstall](installers/README.md) ·
 [Setup FAQ](docs/faq.md) ·
 [Games tested](#games-tested) ·
@@ -19,10 +24,13 @@ other games have the specific results listed below.
 
 ## Install ExitLag Bridge on Linux or Mac
 
-| Platform | Download and start | Current scope |
+For the official **ExitLag 5.25.0 x64** client, use **Bridge 0.4.1** from
+`main`. The earlier alpha downloads lack the new compatibility files.
+
+| Platform | Get Bridge 0.4.1 | Requirements |
 |---|---|---|
-| **Linux, x86_64 — Arch and Ubuntu** | [Download the Linux installer](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.0-alpha.2/exitlag-bridge-0.4.0-alpha.2-linux-x86_64.tar.gz), then follow the [shared Linux setup guide](docs/linux.md). | The same archive passes installation checks on Ubuntu 22.04, Ubuntu 24.04 and Arch userspace. **Real WoW gameplay is maintainer-verified on Arch.** |
-| Apple Silicon Mac, macOS 15+ | [Download the Mac installer](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.1/ExitLag-Bridge-0.4.1-alpha.1-macos-arm64.pkg), install it, then open **ExitLag Bridge** in Applications. | Current routing is WoW-specific and IPv4 TCP only. Intel Macs are not supported by this binary. |
+| Linux x86_64 | [Download a test build or build from source](docs/linux.md#get-bridge-041), then follow the [Linux setup guide](docs/linux.md). | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
+| Apple Silicon Mac | [Build and install the Mac package](installers/README.md#macos). | macOS 15+, Rosetta and a supported WoW installation. Routing covers IPv4 TCP only. |
 
 First open shows **Download from ExitLag** and **Choose installer…** buttons.
 Use the download button to open the official site, then use the file picker to
@@ -36,9 +44,8 @@ GPL-3.0-only; the official ExitLag service still requires your own active accoun
 and subscription. See the [setup FAQ](docs/faq.md) for Wine, Proton, the NDIS
 warning, administrator prompts and compatibility limits.
 
-Linux dependencies use `apt` on Ubuntu or `pacman` on Arch; the installer archive
-is the same. An [optional Ubuntu `.deb`](installers/README.md#optional-ubuntu-package)
-remains available for package-manager installations.
+If you already use the bridge, follow the [Linux upgrade steps](docs/linux.md#upgrading-an-existing-installation)
+or the [Mac upgrade steps](installers/README.md#macos). Keep your existing Wine prefix.
 
 ## How ExitLag works on Linux and macOS
 
@@ -65,20 +72,22 @@ native interception, process attribution and traffic steering; it does not
 independently implement ExitLag's remote route API or relay protocol. A valid
 official client, account and subscription are required.
 
-Download experimental installers from [Releases](https://github.com/Cheaux/exitlag-bridge/releases)
-and follow the [installation instructions](installers/README.md). The official
-Windows installer is downloaded separately by each user. The Mac launcher opens
-the official dashboard directly and keeps optional status in the menu bar.
+See the [installation instructions](installers/README.md) for test builds
+and the [Releases page](https://github.com/Cheaux/exitlag-bridge/releases)
+for older packages.
 
 ## Games tested
 
-ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS with “Wrong DLL present”, so game routing is unavailable on that version. [Issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1).
+ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
+[Issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1) tracks that startup error.
 
 | Game | Platform | Recorded result | Tested scope |
 |---|---|---|---|
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
-| World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working | The maintainer played on both platforms before the ExitLag 5.24.2 update. |
+| World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
+| World of Warcraft Forever | Linux, ExitLag 5.25.0 | Untested | Live game routing still needs a test on a physical Linux PC. |
+| World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The Mac bridge relayed IPv4 TCP in the world. A separate UDP connection went directly to the server. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
 | Tibia | Native Linux | Detection only | In-world flows recognized; no redirect was supplied in the recorded test. |
@@ -93,7 +102,7 @@ See [compatibility and evidence](docs/compatibility.md) for limits and use the
 
 ## macOS compatibility bridge
 
-An experimental native Mac launcher and TCP routing backend now live in [`macos/`](macos/README.md). The launcher opens the official ExitLag dashboard directly and keeps optional routing status in the menu bar. Classic Era and Forever gameplay both worked on Apple Silicon before ExitLag 5.24.2. The current Mac adapter is WoW-specific; it does not implement UDP or IPv6 routing.
+The experimental [Mac launcher and TCP routing backend](macos/README.md) open the official ExitLag dashboard and show routing status in the menu bar. The Mac adapter handles selected WoW IPv4 TCP connections. A working TCP relay can coexist with a direct UDP connection, so check both Home and World latency inside WoW. UDP and IPv6 game routing remain unsupported.
 
 The release-preparation installers provide fresh setup on macOS and Linux. Users download the official Windows `.exe` from ExitLag, choose it in the bridge, and complete the vendor wizard themselves. Wine is downloaded separately from pinned upstream releases and checked by SHA-256. No proprietary client or account state is bundled. See [`installers/README.md`](installers/README.md) for packages, requirements, validation limits and removal.
 
@@ -121,9 +130,16 @@ vendor endorsement or legal approval.
 
 ## Build the Linux bridge from source
 
-The following requirements and commands are for developers. For packaged installation, use the [shared Linux guide](docs/linux.md) or [Mac installer guide](installers/README.md#macos).
+For ExitLag 5.25.0, follow the [0.4.1 package build](installers/README.md#build-the-linux-packages).
+It builds the updated Wine modules as well as the native helper. The manual
+commands below describe the original developer setup for earlier clients.
+For a packaged installation, use the [Linux guide](docs/linux.md) or the
+[Mac installer guide](installers/README.md#macos).
 
 ## Requirements
+
+The original developer setup uses the tools below. For the current package,
+see [build prerequisites](installers/README.md#build-the-linux-packages).
 
 | | |
 |---|---|
@@ -131,7 +147,7 @@ The following requirements and commands are for developers. For packaged install
 | Wine | verified against 11.17 Staging |
 | Privileges | the backend needs `CAP_NET_ADMIN`; the runners use `sudo` |
 | ExitLag | the official client, installed by you into a Wine prefix |
-| Build | `clang-cl`, `lld-link`, `llvm-dlltool`, `llvm-readobj`, a C compiler, GNU make |
+| Build | `clang-cl`, `lld-link`, `llvm-dlltool`, `llvm-readobj`, a C compiler, GNU make, pkg-config and the libmnl and libnftables development files |
 
 The original Linux gameplay setup was developed and verified on Arch Linux
 (kernel 7.2, nftables 1.1.7) with Wine 11.17 Staging. Packaged installer checks
@@ -141,6 +157,9 @@ crash-guard set re-checked — `tools/check-exitlag-abi.sh` tells you whether th
 do.
 
 ## Setup
+
+Use this manual setup only with the legacy developer prefix. The packaged
+0.4.1 launcher manages its own Wine files.
 
 ```sh
 make -C backend            # the privileged helper

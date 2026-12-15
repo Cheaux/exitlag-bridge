@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
-from bridge_setup.core import CATALOG
+from bridge_setup.core import CATALOG, VERSION
 from bridge_setup.util import digest, download, extract, private_json
 
 REPO = Path(__file__).resolve().parents[1]
@@ -49,7 +49,7 @@ def zig_tool():
     return tool
 
 
-def build_wmi(zig, output):
+def build_wine_modules(zig, output, client_profile=None):
     source_root = tree('wine-source', 'wine-source')
     sources = [p for p in source_root.iterdir() if (p / 'configure').is_file()]
     if len(sources) != 1:
@@ -62,6 +62,14 @@ def build_wmi(zig, output):
         marker.write_text(digest(patch))
     elif marker.read_text() != digest(patch):
         raise RuntimeError('The Wine source cache has another patch revision')
+    imports_patch = REPO / 'macos/wine-patches/0003-resolve-client-imports.patch'
+    if client_profile:
+        imports_marker = source / '.bridge-imports'
+        if not imports_marker.exists():
+            run(['patch', '-p1', '-i', imports_patch], cwd=source)
+            imports_marker.write_text(digest(imports_patch))
+        elif imports_marker.read_text() != digest(imports_patch):
+            raise RuntimeError('The Wine source cache has a different client import patch')
     tools = BUILD / 'bin'
     tools.mkdir(parents=True, exist_ok=True)
     def wrapper(name, body):
@@ -112,9 +120,13 @@ def build_wmi(zig, output):
              'CC=' + str(tools / 'host-cc'), 'CXX=' + str(tools / 'host-c++'),
              'x86_64_CC=' + str(tools / 'x86_64-windows-clang')], cwd=build, env=env)
         configuration.touch()
-    run(['make', '-j4', 'dlls/wbemprox/x86_64-windows/wbemprox.dll',
-         'x86_64_CFLAGS=-O2 ' + mapping], cwd=build, env=env)
-    shutil.copy2(build / 'dlls/wbemprox/x86_64-windows/wbemprox.dll', output)
+    targets = {'wbemprox': output}
+    if client_profile:
+        targets.update(iphlpapi=client_profile, powrprof=client_profile)
+    modules = {f'dlls/{lib}/x86_64-windows/{lib}.dll': folder for lib, folder in targets.items()}
+    run(['make', '-j4', *modules, 'x86_64_CFLAGS=-O2 ' + mapping], cwd=build, env=env)
+    for name, folder in modules.items():
+        shutil.copy2(build / name, folder / Path(name).name)
     # Corresponding source is shipped beside distributable installers.
     archive = BUILD / 'exitlag-bridge-wine-source.tar.gz'
     def normalize(info):
@@ -124,10 +136,12 @@ def build_wmi(zig, output):
         return info
     with tarfile.open(archive, 'w:gz') as tar:
         for path in sorted(source.rglob('*')):
-            if path.is_file() and path.name != '.bridge-patched':
+            if path.is_file() and path.name not in ('.bridge-patched', '.bridge-imports'):
                 tar.add(path, arcname='wine-11.17/' + str(path.relative_to(source)), recursive=False, filter=normalize)
         tar.add(Path(__file__), arcname='bridge/build_runtime.py', filter=normalize)
         tar.add(patch, arcname='bridge/wmi.patch', filter=normalize)
+        if client_profile:
+            tar.add(imports_patch, arcname='bridge/' + imports_patch.name, filter=normalize)
     return archive
 
 
@@ -153,10 +167,18 @@ def main():
     run(['bash', REPO / 'macos/build-companion.sh'], env=env)
     for name in ('nfapi.dll', 'nfextlag.sys', 'WowClassic.exe'):
         shutil.copy2(REPO / 'macos/build' / name, args.output / name)
-    source_archive = build_wmi(zig, args.output / 'wbemprox.dll')
-    manifest = {'project': 'exitlag-bridge', 'version': '0.4.0',
+    files = ['nfapi.dll', 'nfextlag.sys', 'WowClassic.exe', 'wbemprox.dll']
+    client_profile = args.output / 'client-5.25.0'
+    client_profile.mkdir(exist_ok=True)
+    run(['bash', REPO / 'macos/build-shim.sh', '--client-5.25.0'], env=env)
+    for name in ('nfapi.dll', 'nfextlag.sys'):
+        shutil.copy2(REPO / 'macos/build' / client_profile.name / name, client_profile / name)
+    files.extend(f'{client_profile.name}/{name}' for name in
+                 ('nfapi.dll', 'nfextlag.sys', 'iphlpapi.dll', 'powrprof.dll'))
+    source_archive = build_wine_modules(zig, args.output, client_profile)
+    manifest = {'project': 'exitlag-bridge', 'version': VERSION,
                 'wine_commit': CATALOG['wine-source']['source_commit'],
-                'files': {name: digest(args.output / name) for name in ('nfapi.dll', 'nfextlag.sys', 'WowClassic.exe', 'wbemprox.dll')}}
+                'files': {name: digest(args.output / name) for name in files}}
     for name in manifest['files']:
         data = (args.output / name).read_bytes()
         for prefix in (b'/Users/', b'/home/'):

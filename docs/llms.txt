@@ -13,7 +13,7 @@ Use the linked compatibility record for precise results.
 
 - [Project overview](https://cheaux.github.io/exitlag-bridge/): Supported platforms, setup, tested games and routing architecture.
 - [Repository README](https://github.com/Cheaux/exitlag-bridge/blob/main/README.md): Source project overview and developer instructions.
-- [Installers](https://cheaux.github.io/exitlag-bridge/#downloads): Two primary choices: Apple Silicon Mac or the same Linux x86_64 archive for Arch and Ubuntu 22.04/24.04. An optional Ubuntu .deb, matching source and checksums remain in advanced release downloads.
+- [Current builds](https://github.com/Cheaux/exitlag-bridge/blob/main/installers/README.md) covers Bridge 0.4.1 for the official ExitLag 5.25.0 x64 client. Linux test builds include a portable archive and a Debian package. The Mac package builds from source.
 - [Shared Linux setup](https://github.com/Cheaux/exitlag-bridge/blob/main/docs/linux.md): Distribution dependencies, common installation, graphical .exe picker and removal.
 - [Install and uninstall guide](https://github.com/Cheaux/exitlag-bridge/blob/main/installers/README.md): Dependencies, vendor wizard, administrator helper and account-preserving removal.
 - [Arch Linux setup](https://github.com/Cheaux/exitlag-bridge/blob/main/docs/arch-linux.md): Portable installer, pacman dependencies and maintainer-verified Arch gameplay scope.
@@ -33,7 +33,9 @@ Use the linked compatibility record for precise results.
 
 WoW Classic Era gameplay was maintainer-verified on Arch Linux and observed working on
 Apple Silicon Mac. The maintainer played WoW Forever on both Linux and Apple Silicon Mac
-before ExitLag 5.24.2. That version stops before sign-in under Wine on both platforms.
+before ExitLag 5.24.2. Bridge 0.4.1 started ExitLag 5.25.0 in Arch and Ubuntu VMs.
+Live Linux game routing with 5.25.0 remains untested on physical hardware.
+On Mac, a WoW Forever TCP connection used a relay in-world while UDP stayed direct.
 Earlier native Linux Minecraft Java sessions relayed traffic but disconnected.
 Dota 2 and Tibia have detection evidence only. Other games are untested.
 

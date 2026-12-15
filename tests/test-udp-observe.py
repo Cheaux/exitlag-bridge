@@ -8,6 +8,9 @@ outbound packet must be dropped only after its posted replacement is emitted.
 """
 
 import os
+import select
+import signal
+import shutil
 import socket
 import struct
 import subprocess
@@ -19,7 +22,7 @@ from pathlib import Path
 
 
 MAGIC = 0x314C5845
-VERSION = 2
+VERSION = 3
 HELLO, HELLO_ACK = 0x0001, 0x0002
 UDP_CREATED, UDP_CREATED_REPLY = 0x0040, 0x0041
 UDP_CONNECT, UDP_CONNECT_REPLY = 0x0042, 0x0043
@@ -42,10 +45,13 @@ def receive_exact(sock, length):
 
 
 def receive_frame(sock):
-    magic, message_type, _flags, length = struct.unpack("<IHHI", receive_exact(sock, 12))
-    if magic != MAGIC or length > 131072:
-        raise RuntimeError("invalid IPC frame")
-    return message_type, receive_exact(sock, length)
+    while True:
+        magic, message_type, _flags, length = struct.unpack("<IHHI", receive_exact(sock, 12))
+        if magic != MAGIC or length > 131072:
+            raise RuntimeError("invalid IPC frame")
+        if (message_type, length) != (0x0003, 0):
+            return message_type, receive_exact(sock, length)
+        send_frame(sock, 0x0004, b"")
 
 
 def send_frame(sock, message_type, payload):
@@ -56,9 +62,13 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+IP = shutil.which("ip", path="/usr/sbin:/usr/bin") or "/usr/sbin/ip"
+NFT = shutil.which("nft", path="/usr/sbin:/usr/bin") or "/usr/sbin/nft"
+
+
 def table_exists():
     return subprocess.run(
-        ["/usr/bin/nft", "list", "table", "inet", "exitlag"],
+        [NFT, "list", "table", "inet", "exitlag"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ).returncode == 0
@@ -69,6 +79,7 @@ def echo_server():
     port = int(sys.argv[3])
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
         server.bind((address, port))
+        print("ready", flush=True)
         payload, peer = server.recvfrom(65535)
         server.sendto(b"reply:" + payload, peer)
     return 0
@@ -123,7 +134,7 @@ def main():
         return echo_server()
     active = "--steer" in sys.argv[1:]
     if os.geteuid() != 0:
-        print("run as root: sudo backend/test-udp-observe.py", file=sys.stderr)
+        print("run as root: sudo tests/test-udp-observe.py", file=sys.stderr)
         return 2
     if table_exists():
         print("refusing to touch pre-existing table inet exitlag", file=sys.stderr)
@@ -143,20 +154,23 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="exitlag-udp-test-") as temp_dir:
         log_path = Path(temp_dir) / "netd.log"
+        token_path = Path(temp_dir) / "test.token"
         try:
-            run("/usr/bin/ip", "netns", "add", namespace)
+            run(IP, "netns", "add", namespace)
             namespace_created = True
-            run("/usr/bin/ip", "link", "add", host_if, "type", "veth", "peer", "name", peer_if)
-            run("/usr/bin/ip", "link", "set", peer_if, "netns", namespace)
-            run("/usr/bin/ip", "addr", "add", HOST_IP + "/24", "dev", host_if)
-            run("/usr/bin/ip", "link", "set", host_if, "up")
-            run("/usr/bin/ip", "netns", "exec", namespace, "/usr/bin/ip", "link", "set", "lo", "up")
-            run("/usr/bin/ip", "netns", "exec", namespace, "/usr/bin/ip", "addr", "add", PEER_IP + "/24", "dev", peer_if)
-            run("/usr/bin/ip", "netns", "exec", namespace, "/usr/bin/ip", "link", "set", peer_if, "up")
+            run(IP, "link", "add", host_if, "type", "veth", "peer", "name", peer_if)
+            run(IP, "link", "set", peer_if, "netns", namespace)
+            run(IP, "addr", "add", HOST_IP + "/24", "dev", host_if)
+            run(IP, "link", "set", host_if, "up")
+            run(IP, "netns", "exec", namespace, IP, "link", "set", "lo", "up")
+            run(IP, "netns", "exec", namespace, IP, "addr", "add", PEER_IP + "/24", "dev", peer_if)
+            run(IP, "netns", "exec", namespace, IP, "link", "set", peer_if, "up")
             server = subprocess.Popen([
-                "/usr/bin/ip", "netns", "exec", namespace, sys.executable,
+                IP, "netns", "exec", namespace, sys.executable,
                 str(Path(__file__).resolve()), "--echo-server", PEER_IP, str(PEER_PORT),
-            ])
+            ], stdout=subprocess.PIPE)
+            if not select.select([server.stdout], [], [], 12)[0] or server.stdout.readline() != b"ready\n":
+                raise RuntimeError("UDP echo server did not bind its test socket")
 
             helper_args = [
                 str(ROOT / "backend/exitlag-netd"), "--queue", str(tcp_queue),
@@ -164,6 +178,7 @@ def main():
                 "--apply-udp" if active else "--observe-udp",
                 *(["--udp-active-once"] if active else []),
                 "--log", str(log_path),
+                "--token-file", str(token_path), "--peer-uid", str(os.getuid()),
             ]
             helper = subprocess.Popen(helper_args)
             deadline = time.monotonic() + 5
@@ -189,7 +204,11 @@ def main():
             table_installed = True
 
             shim = socket.create_connection(("127.0.0.1", ipc_port), timeout=3)
-            send_frame(shim, HELLO, struct.pack("<IIQ", VERSION, 9001, 0))
+            # Mirror the real DLL. A nested post and its completion are
+            # separate writes and otherwise wait for a delayed ACK per leg.
+            shim.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            send_frame(shim, HELLO, struct.pack("<IIQ32s", VERSION, 9001, 0,
+                                                bytes.fromhex(token_path.read_text().strip())))
             message_type, acknowledgement = receive_frame(shim)
             if message_type != HELLO_ACK or struct.unpack("<IIQ", acknowledgement)[0] != VERSION:
                 raise RuntimeError("invalid HELLO acknowledgement")
@@ -201,19 +220,31 @@ def main():
             )
             worker.start()
 
-            time.sleep(0.1)
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
                 client.settimeout(5)
-                client.sendto(b"ping", (PEER_IP, PEER_PORT))
+                if "--overlap" in sys.argv[1:]:
+                    # Queue a heartbeat response and a datagram for the same
+                    # poll cycle. Only suspend the helper started by this test.
+                    helper.send_signal(signal.SIGSTOP)
+                    try:
+                        _, status = os.waitpid(helper.pid, os.WUNTRACED)
+                        assert os.WIFSTOPPED(status)
+                        send_frame(shim, 0x0004, b"")
+                        client.sendto(b"ping", (PEER_IP, PEER_PORT))
+                    finally:
+                        helper.send_signal(signal.SIGCONT)
+                else:
+                    client.sendto(b"ping", (PEER_IP, PEER_PORT))
                 reply, peer = client.recvfrom(128)
                 if reply != b"reply:ping" or peer != (PEER_IP, PEER_PORT):
                     raise RuntimeError(f"bad unchanged UDP reply: {reply!r} from {peer}")
 
-            if not closed_event.wait(6):
-                raise RuntimeError("udpClosed was not observed after socket teardown")
+            closed = closed_event.wait(6)
             worker.join(1)
             if errors:
                 raise errors[0]
+            if not closed:
+                raise RuntimeError("udpClosed was not observed after socket teardown")
             expected = ["udpCreated", "udpConnectRequest", "udpSend", "udpReceive", "udpClosed"]
             if observed != expected:
                 raise RuntimeError(f"unexpected callback sequence: {observed}")
@@ -254,7 +285,7 @@ def main():
             if server is not None and server.poll() is None:
                 server.terminate(); server.wait(timeout=3)
             if namespace_created:
-                subprocess.run(["/usr/bin/ip", "netns", "delete", namespace],
+                subprocess.run([IP, "netns", "delete", namespace],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     if table_exists():

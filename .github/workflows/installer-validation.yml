@@ -14,7 +14,17 @@ on:
       - 'shim/**'
       - 'tools/**'
       - 'macos/build-*.sh'
+      - 'macos/wine-patches/0003-resolve-client-imports.patch'
+      - 'macos/wine-socket-companion.c'
+      - 'macos/test_client_compat.py'
+      - 'macos/vm_tunnel.py'
+      - 'macos/vm-owner.c'
+      - 'macos/vm_udp.py'
+      - 'macos/test_vm_tunnel.py'
+      - 'tools/vm-wow-udp.c'
+      - 'wine-wbemprox/patches/**'
       - 'macos/driver-registration.cpp'
+      - 'macos/relay-crash-guard.cpp'
       - '.github/workflows/installer-validation.yml'
 concurrency:
   group: installer-validation-${{ github.ref }}
@@ -45,11 +55,17 @@ jobs:
           tls=libgnutls30
           if apt-cache show libasound2t64 >/dev/null 2>&1; then audio=libasound2t64; fi
           if apt-cache show libgnutls30t64 >/dev/null 2>&1; then tls=libgnutls30t64; fi
-          sudo apt-get install -y clang lld llvm bison flex make patch pkg-config libmnl-dev nftables python3-tk xvfb xauth curl ca-certificates libfreetype6 "$audio" "$tls" libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxxf86vm1 libgl1 libvulkan1 fontconfig fonts-liberation libdbus-1-3 libudev1
+          sudo apt-get install -y clang lld llvm bison flex make patch pkg-config libmnl-dev libnftables-dev nftables python3-tk xvfb xauth curl ca-certificates libfreetype6 "$audio" "$tls" libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxxf86vm1 libgl1 libvulkan1 fontconfig fonts-liberation libdbus-1-3 libudev1
       - name: Check installer security and lifecycle
-        run: python3 tests/test_installer.py
+        run: |
+          python3 tests/test_installer.py
+          (cd macos && python3 -m unittest test_client_compat test_vm_tunnel)
+          cc -std=c17 -Werror -Wconversion -Wall -Wextra -fsyntax-only tools/vm-wow-udp.c
       - name: Build the native Linux backend
-        run: make -C backend
+        run: |
+          make -C backend
+          readelf -d backend/exitlag-netd | grep 'libnftables.so'
+          cc -std=gnu17 -Wall -Wextra -Werror -fsyntax-only backend/exitlag-netd.c
       - name: Restore source-matched Windows payloads
         id: payload-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -57,7 +73,7 @@ jobs:
           path: |
             installers/payloads
             build/installer/exitlag-bridge-wine-source.tar.gz
-          key: windows-payload-v1-${{ matrix.os }}-${{ hashFiles('installers/build_runtime.py', 'installers/bridge_setup/catalog.json', 'macos/build-*.sh', 'macos/companion.cpp', 'macos/driver-registration.cpp', 'shim/**', 'wine-wbemprox/patches/**') }}
+          key: windows-payload-v1-${{ matrix.os }}-${{ hashFiles('installers/build_runtime.py', 'installers/bridge_setup/catalog.json', 'macos/build-*.sh', 'macos/wine-socket-companion.c', 'macos/wine-patches/0003-resolve-client-imports.patch', 'macos/driver-registration.cpp', 'macos/relay-crash-guard.cpp', 'shim/**', 'wine-wbemprox/patches/**') }}
       - name: Build pinned Windows compatibility payloads
         if: steps.payload-cache.outputs.cache-hit != 'true'
         run: python3 installers/build_runtime.py payloads --output installers/payloads
@@ -76,15 +92,35 @@ jobs:
       - name: Check desktop and privileged-supervisor behavior
         run: /usr/bin/python3 tests/test_linux_desktop.py
       - name: Build Linux release packages
-        run: python3 installers/linux/build.py --output build/releases
+        run: |
+          umask 0002
+          python3 installers/linux/build.py --output build/releases
       - name: Install the Debian package and exercise first-run UI
         run: |
-          sudo apt-get install -y ./build/releases/exitlag-bridge_0.4.0_amd64.deb
+          dpkg-deb -f build/releases/exitlag-bridge_0.4.1_amd64.deb Depends | grep -Fq 'pkexec | policykit-1'
+          sudo apt-get install -y ./build/releases/exitlag-bridge_0.4.1_amd64.deb
           xvfb-run -a /usr/bin/python3 tests/test_desktop_ui.py /usr/lib/exitlag-bridge
       - name: Verify installed routing lifecycle in an isolated network namespace
         run: |
           sudo modprobe nfnetlink_queue
           sudo unshare --net runuser -u "$USER" -- /usr/bin/python3 tests/test_installed_routing.py /usr/lib/exitlag-bridge
+          sudo unshare --mount --net /usr/bin/python3 -I tests/test-runner-interrupt.py /usr/lib/exitlag-bridge
+          sudo unshare --mount --net /usr/bin/python3 -I tests/test-runner-interrupt.py
+      - name: Verify TCP and UDP data paths with no external interfaces
+        run: |
+          sudo modprobe dummy
+          sudo modprobe veth
+          sudo unshare --mount --net /bin/bash -se <<'END'
+          ip link set lo up
+          ip link add game0 type dummy
+          ip addr add 198.18.0.2/24 dev game0
+          ip link set game0 up
+          ip route add 198.51.100.1/32 dev game0
+          python3 -I tests/test-tcp-redirect.py
+          python3 -I tests/test-tcp-redirect.py --reuse
+          python3 -I tests/test-udp-observe.py
+          python3 -I tests/test-udp-observe.py --steer --overlap
+          END
       - name: Upload only distributable build artifacts
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

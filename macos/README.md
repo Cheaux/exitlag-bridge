@@ -7,12 +7,15 @@ Opening **ExitLag Bridge.app** opens the actual ExitLag dashboard. The bridge ru
 The official client runs inside a generated, private `ExitLag.app` wrapper, so
 macOS labels its Dock icon **ExitLag**. Reopening that app or choosing **Show
 ExitLag dashboard** in the bridge menu restores its minimized window through
-macOS. Qt uses the client's bundled software OpenGL renderer to avoid the black
-Vulkan surface seen after Dock restore. This affects the dashboard, not the game.
+macOS. The verified 5.25.0 client starts its dashboard with Vulkan after two
+observed Qt crashes with software OpenGL. Earlier clients start with software
+OpenGL to avoid a black window on Dock restore. Game graphics settings are unchanged.
 The wrapper's transparent red-and-white icon is extracted locally from the
 installed official client's dashboard assets. It has transparent padding to
-keep its Dock size balanced; older client layouts fall back to the Windows
-executable icon. No vendor icon is distributed in the bridge.
+keep its Dock size balanced. If an update drops the SVG, as 5.25.0 did, the
+launcher preserves the wrapper's existing high-resolution icon. On a fresh
+install it centers the Windows icon on a transparent canvas with the same
+12.5% margin on each edge. No vendor icon is distributed in the bridge.
 The scoped Wine Dock correction draws that image directly, preserving its
 transparency when macOS would otherwise add a white backing to the app icon.
 A minimal Dock tile plug-in draws the same locally extracted image while the
@@ -31,9 +34,40 @@ for a built-in Wine command to complete the prefix's normal service startup.
 This lets the official client restore its own saved session on a cold start;
 the bridge never reads or re-enters account credentials.
 If the official client records a crash during its first two minutes, the
-launcher retries up to twice while preserving the runtime and saved session.
+launcher retries up to twice. Each retry restarts Wine within the dedicated
+ExitLag prefix and keeps the saved session. The first retry switches renderers.
+The second returns to the initial renderer.
 It checks only crash-file metadata and the dump signature. Normal quits do
-not restart the client; failed startup attempts remain an explicit error.
+not restart the client. Failed startup attempts remain an explicit error.
+
+The Mac shim also guards a send-completion crash observed while connecting
+to WoW Forever with ExitLag 5.23.3. The guard checks the relay DLL build, the faulting
+instruction, and the caller before letting an empty-socket completion return.
+The launcher leaves the vendor DLL on disk intact and records only the number
+of recovered completions in the shim log.
+
+## ExitLag 5.25.0
+
+The Mac build includes a separate set of components for the verified x64
+5.25.0 executable. Before Wine starts, [client_compat.py](../installers/bridge_setup/client_compat.py)
+checks the client SHA-256, packaged hashes and the existing files. It backs up
+recognized components in the private state directory under
+`.client-compat-backups`. It preserves unrelated modifications. The bridge
+records installed hashes in `.client-5.25.0.json` so subsequent starts can
+verify the installation without rewriting files.
+
+The [Wine 11.17 patch](wine-patches/0003-resolve-client-imports.patch) adds
+11 missing Windows functions to `iphlpapi.dll` and `powrprof.dll`. Wine can
+load these from either its private runtime or the prefix's System32 directory,
+so the launcher verifies both locations. UDP process lookup uses Wine's existing
+owner lookup. Network configuration, DNS and power changes remain unsupported.
+The Mac bridge uses extension version 10 with its 1.7.3.4 presence-only Wine
+service. It installs no Windows network driver on macOS. The official client
+executable stays intact.
+
+The launcher uses Wine's default C++ library selection. The status window
+shows a pending connection until the helper receives data from a relay.
+Check the current game's latency in WoW.
 
 The native Wine driver patch in
 [`wine-patches/0001-preserve-exitlag-cropped-window-frame.patch`](wine-patches/0001-preserve-exitlag-cropped-window-frame.patch)
@@ -50,14 +84,34 @@ Live window testing used Wine 11.17 and ExitLag 5.23.3.
 | Game | Evidence | Scope |
 |---|---|---|
 | World of Warcraft Classic Era | Verified | In-world TCP relay traffic and stable gameplay |
-| World of Warcraft Forever | Working | The maintainer played on Apple Silicon before ExitLag 5.24.2. |
+| World of Warcraft Forever | Partial | 5.25.0 relayed a TCP connection through character selection and world entry. A second connection went directly over UDP in one session and over TCP outside the configured server ranges in another. |
 | Other games | Untested / not implemented | The current Mac adapter supports these two exact game identities |
 
-ExitLag 5.24.2 stops before sign-in under Wine, so routing is currently unavailable with that client. [Compatibility report](../docs/compatibility.md).
+The maintainer played Classic Era and Forever on Apple Silicon before
+ExitLag 5.24.2. See the [version history](../docs/compatibility.md).
 
-The Mac backend currently handles IPv4 TCP only. UDP and IPv6 game redirection are not implemented. Native process attribution uses exact executable paths; a matching game label in the dashboard alone does not prove routing.
+The installed Mac routing service handles IPv4 TCP only. An experimental local
+UDP callback test does not enable game routing. Native process attribution uses
+exact executable paths. A game can have several connections even when only one
+appears in the ExitLag dashboard.
 
-The downloadable Mac package is an arm64 build for Apple Silicon. Validation was performed with macOS 27.2 and Wine 11.17 Staging. Other hardware, OS versions and long-duration sessions need testing. Full Mac reboot and sleep/wake recovery have not been exercised with the launcher.
+### Check WoW connections
+
+Run `python3 macos/doctor.py --wow` from the repository root while in the world.
+This read-only snapshot requires no administrator privileges. It reports counts
+without printing addresses, character names, or packet contents.
+
+* `tcp_3724_at_bridge` counts established game connections paired with the local
+  proxy. The proxy can still fall back to a direct connection. Check the ExitLag
+  Connections page for the actual relay and compare with WoW's latency tooltip.
+* `tcp_3724_without_bridge_pair` counts game connections without a matching local
+  proxy socket. Recheck after loading finishes to rule out a transient change.
+* `connected_udp` counts connected IPv4 sockets to public destinations. A zero
+  count does not rule out occasional packets from unconnected sockets.
+* `bridge_relays_all_games` comes from the running service and includes both
+  supported games. An unavailable or stale service reports `null`.
+
+Build the [0.4.1 Mac package](../installers/README.md#macos) for ExitLag 5.25.0 on Apple Silicon. Validation was performed with macOS 27.2 and Wine 11.17 Staging. Other hardware, OS versions and long-duration sessions need testing. Full Mac reboot and sleep/wake recovery have not been exercised with the launcher.
 
 ## Current installation scope
 
@@ -78,7 +132,33 @@ The official client runs in a dedicated Wine prefix. A separate ordinary-user so
 
 Only the installed native routing service runs as root. Its code is root-owned, Python starts in isolated mode, and its API accepts only an enable/disable lease from the installation user. It cannot execute user-selected scripts or run Wine as root. The lease expires after six seconds if the launcher stops responding.
 
-PF rules affect only the installation user's IPv4 TCP3724 connections to the configured Blizzard server ranges. The service owns a dedicated child anchor under `com.apple/*`; it does not reload global PF configuration or flush another application's rules. It recovers its own fixed anchor after a crash. Unknown processes or unavailable adapters fall back to the original destination.
+The service starts with two Blizzard IPv4 ranges on TCP port 3724. While
+routing is active the current source build checks established connections
+every eight seconds. It learns up to 16 additional public IPv4 addresses
+from the installation user's exact WoW executables. Each learned address
+has its own /32 rule for TCP port 3724. The list stays in memory and entries
+expire after 30 minutes without a sighting. It is cleared when the bridge
+session ends. A first connection outside the ranges can go direct. Reconnect
+to the same server after discovery to give the bridge a chance to route it.
+
+PF applies these rules only to the installation user. The service owns a
+dedicated child anchor under `com.apple/*` and recovers that anchor after a
+crash. It retains existing connections on refresh and leaves global PF
+configuration alone. Unknown processes or unavailable adapters fall back
+to the original destination.
+
+The developer-only [VM tunnel](vm_tunnel.py) is separate from the installer.
+It accepts a single game process, a private SSH socket per endpoint and at
+most four observed TCP destinations. The [socket owner check](vm-owner.c)
+matches the process and the socket endpoints before forwarding traffic. Its
+[isolated tests](../docs/compatibility.md#exitlag-5250-source-build) do not
+cover live game routing on Linux.
+
+The optional [datagram experiment](vm_udp.py) pairs with the
+[Linux endpoint](../tools/vm-wow-udp.c) on a separate local SSH channel.
+Only one verified connected WoW UDP socket on port 29503 is eligible.
+Its server and source socket stay fixed during the test. A server change
+needs a new trial. Neither installer enables this path.
 
 ## Privacy
 
@@ -97,7 +177,7 @@ The app build creates a signed-local app and installer in `macos/app/dist`. It d
 
 ```sh
 cd macos
-python3 -m unittest -v test_bridge.py test_pf_plan.py test_session_control.py test_wine_socket.py test_recover.py test_auto_launcher.py test_client_app.py test_window_driver.py
+python3 -m unittest -v test_bridge.py test_pf_plan.py test_session_control.py test_wine_socket.py test_recover.py test_auto_launcher.py test_client_app.py test_window_driver.py test_client_compat.py test_doctor.py test_vm_tunnel.py
 ```
 
 The local checks cover real loopback data transfer, the shim protocol, source-tuple preservation, authentication, private configuration checks, both game identities, companion restart handling, fallback, PF scope, recovery, the generated client app, and atomic window-driver upgrades. They do not replace live game testing.

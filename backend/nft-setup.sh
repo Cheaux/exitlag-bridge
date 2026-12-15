@@ -107,7 +107,7 @@ if [[ "$ENABLE_UDP_OBSERVE" == 1 ]]; then
         type filter hook output priority -10; policy accept;
         oifname "lo" accept
         $udp_reinject_guard
-        meta l4proto udp $udp_out_match queue num $UDP_QUEUE_NUM bypass
+        $user_match meta l4proto udp $udp_out_match queue num $UDP_QUEUE_NUM bypass
     }
 
     chain input_udp_observe {
@@ -129,7 +129,9 @@ if nft list table inet exitlag >/dev/null 2>&1; then
 fi
 echo "pre-flight: no pre-existing inet exitlag table"
 
+# Fail the whole batch if another owner beat our pre-flight check.
 nft -f - <<NFT
+create table inet exitlag
 table inet exitlag {
     map tcp_redirect_v4 {
         type ipv4_addr . inet_service . ipv4_addr . inet_service : ipv4_addr . inet_service
@@ -169,4 +171,5 @@ if [[ "$ENABLE_UDP_OBSERVE" == 1 ]]; then
         echo "UDP observation queue $UDP_QUEUE_NUM, scope: ${UDP_TEST_DEST}${UDP_TEST_PORT:+:$UDP_TEST_PORT}; verdicts remain unchanged"
     fi
 fi
-nft list table inet exitlag
+# Once the batch commits, a diagnostics failure cannot revoke ownership.
+nft list table inet exitlag || echo "could not display installed table" >&2

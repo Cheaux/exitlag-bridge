@@ -1,7 +1,9 @@
 """Convert the user's installed client icon locally; no vendor image is shipped.
 SPDX-License-Identifier: GPL-3.0-only
 """
+import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import tempfile
@@ -102,7 +104,37 @@ def client_ico(executable):
     return struct.pack('<HHH', 0, 1, count) + b''.join(records + images)
 
 
-def client_icns(executable):
+def previous_icon(path):
+    """Keep the generated Retina artwork when an upgrade drops its SVG."""
+    if path is None:
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as source:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o077
+                    or not 8 <= info.st_size <= 4 * 1024 * 1024):
+                return None
+            data = source.read(info.st_size + 1)
+    except OSError:
+        return None
+    if len(data) != info.st_size or data[:8] != struct.pack('>4sI', b'icns', len(data)):
+        return None
+    # The old, unpadded ICO fallback contains only a single ic08 image.
+    required = {b'ic07', b'ic08', b'ic09', b'ic10'}
+    offset = 8
+    while offset + 8 <= len(data):
+        kind, size = struct.unpack_from('>4sI', data, offset)
+        if size < 8 or size > len(data) - offset:
+            return None
+        if size >= 16 and data[offset + 8:offset + 16] == b'\x89PNG\r\n\x1a\n':
+            required.discard(kind)
+        offset += size
+    return data if offset == len(data) and not required else None
+
+
+def client_icns(executable, previous=None):
     with tempfile.TemporaryDirectory(prefix='exitlag-icon-') as folder:
         logo = client_logo_svg(executable)
         if logo is not None:
@@ -122,8 +154,19 @@ def client_icns(executable):
             subprocess.run(['/usr/bin/iconutil', '-c', 'icns', str(iconset), '-o', str(target)],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
             return target.read_bytes()
+        cached = previous_icon(previous)
+        if cached:
+            return cached
         source, target = Path(folder) / 'client.ico', Path(folder) / 'ClientIcon.icns'
         source.write_bytes(client_ico(executable))
+        renderer = Path(__file__).with_name('set-client-icon')
+        if renderer.is_file():
+            subprocess.run([str(renderer), 'render', str(source)], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            subprocess.run(['/usr/bin/iconutil', '-c', 'icns', str(Path(folder) / 'ClientIcon.iconset'),
+                            '-o', str(target)], check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=20)
+            return target.read_bytes()
         # Windows icons may use arbitrary dimensions (the current one is 75px).
         # ICNS requires a supported size even when ImageIO can decode the ICO.
         subprocess.run(['/usr/bin/sips', '-z', '256', '256', '-s', 'format', 'icns', str(source), '--out', str(target)],

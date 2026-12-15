@@ -6,7 +6,8 @@
  *   1. a kernel-driver service named "nfextlag" whose status is SERVICE_RUNNING
  *      (advapi32 OpenServiceA + QueryServiceStatus, StartServiceA if stopped);
  *   2. C:\windows\system32\drivers\nfextlag.sys carrying VS_FIXEDFILEINFO
- *      file version 1.7.1.6 (version.dll GetFileVersionInfoW + VerQueryValueW "\\").
+ *      for the corresponding interface (1.7.1.6 for the legacy build or
+ *      1.7.3.4 for the Mac 5.25.0 profile).
  *
  * Wine loads this image inside winedevice.exe and calls DriverEntry. The stub
  * has no imports, creates no device objects, registers no dispatch routines,

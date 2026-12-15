@@ -15,6 +15,8 @@ extern "C" __declspec(dllimport) HANDLE WINAPI CreateFileW(const wchar_t *, DWOR
 extern "C" __declspec(dllimport) BOOL WINAPI WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
 extern "C" __declspec(dllimport) BOOL WINAPI CloseHandle(HANDLE);
 extern "C" BOOL WINAPI DllMain(HANDLE, DWORD, void *);
+extern "C" void mac_install_relay_guard();
+extern "C" void mac_remove_relay_guard();
 
 static unsigned int WINAPI unavailable_multimedia_timer(unsigned int, unsigned int,
     void *, unsigned __int64, unsigned int)
@@ -76,6 +78,8 @@ static bool install_qt_timer_fallback()
 extern "C" BOOL WINAPI MacDllMain(HANDLE module, DWORD reason, void *reserved)
 {
     BOOL result = DllMain(module, reason, reserved);
+    if (reason == 1 && result) mac_install_relay_guard();
+    if (reason == 0 && !reserved) mac_remove_relay_guard();
     wchar_t option[8];
     if (reason == 1 && GetEnvironmentVariableW(L"EXITLAG_MACOS_SAFE_QT_TIMERS", option, 8)
         && option[0] == L'1') {

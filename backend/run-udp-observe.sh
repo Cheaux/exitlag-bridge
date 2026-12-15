@@ -33,6 +33,7 @@ if [[ "$queue" == "$udp_queue" ]]; then echo "QUEUE_NUM and UDP_QUEUE_NUM must d
 
 mkdir -p "$(dirname "$log")"
 cleanup() {
+    trap '' HUP INT TERM
     set +e
     if (( table_installed )); then "$repo_root/backend/nft-teardown.sh" >/dev/null 2>&1; fi
     [[ -n "${netd_pid:-}" ]] && kill "$netd_pid" 2>/dev/null
@@ -44,13 +45,13 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+runtime_guard_defer_stop
 
 netd_args=(--queue "$queue" --udp-queue "$udp_queue" --port "$port"
            --apply-tcp --observe-udp --udp-exe "$UDP_TEST_EXE" --log "$log")
 "$repo_root/backend/exitlag-netd" "${netd_args[@]}" "${identity_args[@]}" &
 netd_pid=$!
+runtime_guard_resume_stop
 for _ in {1..100}; do
     if grep -q "bound NFQUEUE $queue" "$log" 2>/dev/null &&
        grep -q "bound UDP NFQUEUE $udp_queue" "$log" 2>/dev/null; then break; fi
@@ -65,8 +66,7 @@ fi
 QUEUE_NUM="$queue" TEST_DEST="$TEST_DEST" UDP_QUEUE_NUM="$udp_queue" \
 UDP_TEST_DEST="$UDP_TEST_DEST" ENABLE_UDP_OBSERVE=1 \
 UDP_TEST_PORT="${UDP_TEST_PORT:-}" \
-    "$repo_root/backend/nft-setup.sh" >/dev/null
-table_installed=1
+    runtime_guard_install_table "$repo_root/backend/nft-setup.sh"
 echo "Stage 4 observer ready: TCP active scope=$TEST_DEST; UDP unchanged scope=$UDP_TEST_DEST${UDP_TEST_PORT:+:$UDP_TEST_PORT} queue=$udp_queue"
 echo "exitlag-netd pid=$netd_pid  log=$log"
 if [[ -n "$duration" ]]; then

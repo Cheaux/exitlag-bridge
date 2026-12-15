@@ -258,6 +258,9 @@ static bool operational_event(const char *name)
 {
     static const char *const names[] = {
         "compat.install", "policy.mode", "nf_init", "nf_free",
+#ifdef EXITLAG_CLIENT_525
+        "nf_getExtensionsVersion",
+#endif
         "ipc.config", "ipc.connect", "ipc.hello_ack", "ipc.disconnect"
     };
     for (unsigned int i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
@@ -398,7 +401,13 @@ static bool policy_is_production()
 // UDP filtering on this being recent enough, so the production path reports it
 // without configuration; EXITLAG_NFAPI_EXTVER remains a research override for
 // probing how the client reacts to other values.
+#ifdef EXITLAG_CLIENT_525
+// The 5.25.0 Mac profile pairs this interface with the 1.7.3.4 Wine
+// service marker. The Mac adapter still supports only WoW over IPv4 TCP.
+#define EXITLAG_SUPPORTED_EXTENSIONS_VERSION 10UL
+#else
 #define EXITLAG_SUPPORTED_EXTENSIONS_VERSION 8UL
+#endif
 
 static unsigned long policy_extensions_version()
 {
@@ -1207,6 +1216,10 @@ static void stop()
 #define EXL_MSG_HELLO 0x0001
 #define EXL_MSG_HELLO_ACK 0x0002
 #define EXL_MSG_PING 0x0003
+#ifdef EXITLAG_MAC_SHIM
+extern "C" bool mac_relay_guard_active();
+extern "C" unsigned int mac_take_recovered_sends();
+#endif
 #define EXL_MSG_PONG 0x0004
 #define EXL_MSG_TCP_CONNECT_REQ 0x0010
 #define EXL_MSG_TCP_CONNECT_REPLY 0x0011
@@ -1302,6 +1315,32 @@ static unsigned int g_udp_post_count;
 static unsigned int g_udp_rule_count;
 static unsigned int g_udp_control_count;
 static volatile long g_send_lock;
+
+#ifdef EXITLAG_CLIENT_525
+// Optional, short-lived Mac UDP test. The ordinary TCP helper does not
+// understand unsolicited UDP replies. Keep the channels and proofs separate.
+static SOCKET g_trial_socket = INVALID_SOCKET;
+static bool g_udp_trial;
+static DWORD g_trial_thread;
+#endif
+
+static SOCKET udp_channel()
+{
+#ifdef EXITLAG_CLIENT_525
+    if (g_udp_trial) return __atomic_load_n(&g_trial_socket, __ATOMIC_ACQUIRE);
+#endif
+    return g_socket;
+}
+
+static unsigned __int64 udp_callback_tag(ENDPOINT_ID id)
+{
+#ifdef EXITLAG_CLIENT_525
+    // Replies posted later by another thread are not synchronous posts from
+    // the current callback, even when they belong to the same socket.
+    if (g_udp_trial && GetCurrentThreadId() != __atomic_load_n(&g_trial_thread, __ATOMIC_ACQUIRE)) return 0;
+#endif
+    return id == g_udp_event_id ? g_udp_event_tag : 0;
+}
 
 // PIDs observed on the Linux side. A Windows PID could share the same numeric
 // value, so origin is tracked explicitly rather than guessed from the number.
@@ -1409,7 +1448,7 @@ static void report_udp_post(unsigned int api, ENDPOINT_ID id, int status,
                             const unsigned char *remote, const char *buffer, int length,
                             NF_UDP_OPTIONS __unaligned *options)
 {
-    SOCKET s = g_socket;
+    SOCKET s = udp_channel();
     if (s == INVALID_SOCKET || !remote || !buffer || length < 0) return;
     unsigned int options_length = 0;
     unsigned int option_flags = 0;
@@ -1423,7 +1462,7 @@ static void report_udp_post(unsigned int api, ENDPOINT_ID id, int status,
     }
     if ((unsigned int)length > 65535) return;
     exl_udp_post event;
-    event.event_tag = id == g_udp_event_id ? g_udp_event_tag : 0;
+    event.event_tag = udp_callback_tag(id);
     event.endpoint_id = id; event.api = api; event.status = status;
     for (int i = 0; i < 28; ++i) event.remote_address[i] = remote[i];
     event.option_flags = option_flags; event.options_length = options_length;
@@ -1436,10 +1475,10 @@ static void report_udp_post(unsigned int api, ENDPOINT_ID id, int status,
 static void report_udp_state(unsigned int api, ENDPOINT_ID id, int status,
                              unsigned int value, const void *data, unsigned int data_length)
 {
-    SOCKET s = g_socket;
+    SOCKET s = udp_channel();
     if (s == INVALID_SOCKET || data_length > 128) return;
     exl_udp_state event;
-    event.event_tag = id == g_udp_event_id ? g_udp_event_tag : 0;
+    event.event_tag = udp_callback_tag(id);
     event.endpoint_id = id; event.api = api;
     event.status = status; event.value = value; event.data_length = data_length;
     if (send_message_parts(s, EXL_MSG_UDP_STATE, &event, sizeof(event),
@@ -1837,10 +1876,10 @@ static bool parse_endpoint(const wchar_t *text, unsigned char *sockaddr_out)
  * only the owning user can read, so being able to read it is the proof. The
  * value is never logged and never kept beyond the handshake buffer.
  */
-static bool read_session_token(unsigned char *out)
+static bool read_session_token(unsigned char *out, const wchar_t *variable = L"EXITLAG_NETD_TOKEN")
 {
     wchar_t path[1024];
-    DWORD size = GetEnvironmentVariableW(L"EXITLAG_NETD_TOKEN", path, sizeof(path) / sizeof(path[0]));
+    DWORD size = GetEnvironmentVariableW(variable, path, sizeof(path) / sizeof(path[0]));
     if (!size || size >= sizeof(path) / sizeof(path[0])) {
         static volatile long warned;
         if (!__atomic_exchange_n(&warned, 1, __ATOMIC_SEQ_CST)) {
@@ -1883,13 +1922,20 @@ static bool read_session_token(unsigned char *out)
     return true;
 }
 
-static DWORD WINAPI thread_main(void *)
+static DWORD WINAPI thread_main(void *context)
 {
     wchar_t endpoint[128];
     DWORD size = GetEnvironmentVariableW(L"EXITLAG_NETD", endpoint, sizeof(endpoint) / sizeof(endpoint[0]));
     if (!size || size >= sizeof(endpoint) / sizeof(endpoint[0])) return 0;
 
     unsigned char address[16];
+    const bool trial = context != 0;
+#ifdef EXITLAG_CLIENT_525
+    if (trial) {
+        parse_endpoint(L"127.0.0.1:51904", address);
+        __atomic_store_n(&g_trial_thread, GetCurrentThreadId(), __ATOMIC_RELEASE);
+    } else
+#endif
     if (!parse_endpoint(endpoint, address)) {
         trace::line bad; trace::prefix(bad, "ipc.config");
         bad.text(" error=bad-endpoint value="); bad.wide_ascii(endpoint, 128); trace::finish(bad);
@@ -1900,6 +1946,12 @@ static DWORD WINAPI thread_main(void *)
     WSAStartup(0x0202, winsock_data);
 
     while (g_running) {
+        exl_hello hello; hello.version = EXL_PROTOCOL_VERSION;
+        hello.shim_process_id = GetCurrentProcessId(); hello.capabilities = 0;
+        for (unsigned int i = 0; i < EXL_TOKEN_BYTES; ++i) hello.token[i] = 0;
+#ifdef EXITLAG_CLIENT_525
+        if (trial && !read_session_token(hello.token, L"EXITLAG_MAC_UDP_TOKEN")) return 0;
+#endif
         SOCKET s = socket(2 /*AF_INET*/, 1 /*SOCK_STREAM*/, 6 /*IPPROTO_TCP*/);
         if (s == INVALID_SOCKET) { Sleep(2000); continue; }
         if (connect(s, address, 16) == SOCKET_ERROR) {
@@ -1917,18 +1969,25 @@ static DWORD WINAPI thread_main(void *)
         int io_timeout_ms = 5000;
         setsockopt(s, SOL_SOCKET_, SO_SNDTIMEO_, (const char *)&io_timeout_ms, sizeof(io_timeout_ms));
         setsockopt(s, SOL_SOCKET_, SO_RCVTIMEO_, (const char *)&io_timeout_ms, sizeof(io_timeout_ms));
-        g_socket = s;
-
-        exl_hello hello; hello.version = EXL_PROTOCOL_VERSION;
-        hello.shim_process_id = GetCurrentProcessId(); hello.capabilities = 0;
-        for (unsigned int i = 0; i < EXL_TOKEN_BYTES; ++i) hello.token[i] = 0;
+#ifdef EXITLAG_CLIENT_525
+        if (trial) {
+            // The local test listener must first prove it can read its own
+            // private token file. Never send the installed helper's token.
+            unsigned char proof[16];
+            if (!recv_all(s, (char *)proof, sizeof(proof))) { closesocket(s); continue; }
+            unsigned int diff = 0;
+            for (int i = 0; i < 16; ++i) diff |= proof[i] ^ hello.token[i];
+            if (diff) { closesocket(s); return 0; }
+        }
+#endif
         // Re-read on every attempt: the helper generates a fresh token each time
         // it starts, so a cached one would be stale after a helper restart.
-        bool have_token = read_session_token(hello.token);
+        bool have_token = trial || read_session_token(hello.token);
         bool ok = have_token && send_message(s, EXL_MSG_HELLO, &hello, sizeof(hello));
         if (!have_token) { closesocket(s); Sleep(2000); continue; }
 
-        {
+        if (!trial) {
+            g_socket = s;
             trace::line out; trace::prefix(out, "ipc.connect");
             out.text(" endpoint="); out.wide_ascii(endpoint, 128);
             out.text(" sent_hello="); out.decimal(ok ? 1 : 0);
@@ -1936,23 +1995,50 @@ static DWORD WINAPI thread_main(void *)
             trace::finish(out);
         }
 
-        static char payload[65536];
+        static char primary_payload[65536];
+        char *payload = primary_payload;
+#ifdef EXITLAG_CLIENT_525
+        static char trial_payload[65536];
+        if (trial) payload = trial_payload;
+#endif
+        bool acknowledged = false;
         while (ok && g_running) {
             exl_header head;
             if (!recv_all(s, (char *)&head, (int)sizeof(head))) break;
-            if (head.magic != EXL_MAGIC || head.length > sizeof(payload)) break;
+            if (head.magic != EXL_MAGIC || head.length > sizeof(primary_payload) || head.flags) break;
             if (head.length && !recv_all(s, payload, (int)head.length)) break;
+#ifdef EXITLAG_CLIENT_525
+            if (trial && !acknowledged && head.type != EXL_MSG_HELLO_ACK) break;
+            if (trial && head.type == EXL_MSG_TCP_CONNECT_REQ) break;
+            if (g_udp_trial && !trial && head.type >= EXL_MSG_UDP_CREATED_REQ) break;
+#endif
 
             if (head.type == EXL_MSG_HELLO_ACK && head.length >= sizeof(exl_hello_ack)) {
                 const exl_hello_ack *ack = (const exl_hello_ack *)payload;
                 trace::line out; trace::prefix(out, "ipc.hello_ack");
                 out.text(" version="); out.decimal(ack->version);
                 out.text(" helperPid="); out.decimal(ack->helper_pid);
+#ifdef EXITLAG_MAC_SHIM
+                out.text(" relay_guard="); out.decimal(mac_relay_guard_active());
+#endif
                 if (ack->version != EXL_PROTOCOL_VERSION) out.text(" error=version-mismatch");
                 trace::finish(out);
                 if (ack->version != EXL_PROTOCOL_VERSION) break;
+#ifdef EXITLAG_CLIENT_525
+                if (trial) __atomic_store_n(&g_trial_socket, s, __ATOMIC_RELEASE);
+#endif
+                acknowledged = true;
             } else if (head.type == EXL_MSG_PING && head.length == 0) {
                 if (!send_message(s, EXL_MSG_PONG, 0, 0)) break;
+#ifdef EXITLAG_MAC_SHIM
+                unsigned int recovered = mac_take_recovered_sends();
+                if (recovered) {
+                    trace::line out; trace::prefix(out, "macos.relay_guard");
+                    out.enabled = true;
+                    out.text(" recovered_sends="); out.decimal(recovered);
+                    trace::finish(out);
+                }
+#endif
             } else if (head.type == EXL_MSG_TCP_CONNECT_REQ && head.length >= sizeof(exl_tcp_connect_req)) {
                 exl_tcp_connect_req req = *(const exl_tcp_connect_req *)payload;
                 exl_tcp_connect_reply reply;
@@ -1980,6 +2066,10 @@ static DWORD WINAPI thread_main(void *)
             }
         }
 
+#ifdef EXITLAG_CLIENT_525
+        if (trial) __atomic_store_n(&g_trial_socket, INVALID_SOCKET, __ATOMIC_RELEASE);
+        else
+#endif
         g_socket = INVALID_SOCKET;
         closesocket(s);
         { trace::line out; trace::prefix(out, "ipc.disconnect"); trace::finish(out); }
@@ -1993,6 +2083,13 @@ static void start()
     wchar_t endpoint[128];
     if (!GetEnvironmentVariableW(L"EXITLAG_NETD", endpoint, sizeof(endpoint) / sizeof(endpoint[0]))) return;
     g_running = 1;
+#ifdef EXITLAG_CLIENT_525
+    g_udp_trial = GetEnvironmentVariableW(L"EXITLAG_MAC_UDP_TOKEN", endpoint, sizeof(endpoint) / sizeof(endpoint[0])) != 0;
+    if (g_udp_trial) {
+        HANDLE thread = CreateThread(0, 0, thread_main, &g_trial_thread, 0, 0);
+        if (thread) CloseHandle(thread);
+    }
+#endif
     CreateThread(0, 0, thread_main, 0, 0, 0);
 }
 

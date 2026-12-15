@@ -155,14 +155,20 @@ func readStatus() -> Status? {
         if let error { return error }
         if needsSetup { return settingUp ? "Setting up ExitLag…" : "Set up ExitLag" }
         guard let status else { return "Starting the ExitLag client…" }
-        if (status.relay_active ?? 0) > 0 { return "Routing game traffic through ExitLag" }
+        if (status.relay_active ?? 0) > 0 {
+            return (status.bytes_received ?? 0) > 0
+                ? "Routing WoW TCP traffic through ExitLag" : "Waiting for the game server to respond"
+        }
         switch status.stage {
         case "ready": return "Ready for a supported game"
         case "waiting_client": return "Connecting to the ExitLag client…"
         default: return status.message
         }
     }
-    var ready: Bool { status?.routing == true && error == nil }
+    var ready: Bool {
+        status?.routing == true && error == nil &&
+            ((status?.relay_active ?? 0) == 0 || (status?.bytes_received ?? 0) > 0)
+    }
 }
 
 @MainActor enum Session { static weak var launcher: Launcher? }
@@ -214,11 +220,11 @@ func readStatus() -> Status? {
                 } else {
                 Text("Choose your game and apply its routes in the ExitLag dashboard, then launch the game.")
                     .fixedSize(horizontal: false, vertical: true)
-                Text("WoW Classic Era and Forever gameplay worked before ExitLag 5.24.2.")
+                Text("WoW Classic Era and Forever · IPv4 TCP only. UDP and IPv6 connections stay outside the bridge.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let active = launcher.status?.relay_active, active > 0 {
-                    Text("\(active) active game connection\(active == 1 ? "" : "s") · \((launcher.status?.bytes_received ?? 0) / 1024) KB received")
+                    Text("\(active) active TCP connection\(active == 1 ? "" : "s") · \((launcher.status?.bytes_received ?? 0) / 1024) KB received")
                         .font(.callout).monospacedDigit()
                 }
                 HStack {

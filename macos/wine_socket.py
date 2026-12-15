@@ -30,18 +30,27 @@ class WineSocketAdapter:
             raise ValueError("Invalid companion configuration")
         return cls(config["pid"], config["identity"], token, expected_port)
 
-    def connect(self, bridge, native_pid, identity, source_ip, original):
-        if not native_pid or identity != self.identity:
-            return socket.create_connection(original, timeout=5), False
+    def reserve(self, source_ip, *, udp=False):
+        """Keep the authenticated channel open as long as its socket is needed."""
         channel = socket.create_connection(("127.0.0.1", self.port), timeout=5)
         try:
-            channel.sendall(b"EWS1" + self.token + socket.inet_aton(source_ip))
+            channel.sendall((b"EWU1" if udp else b"EWS1") + self.token + socket.inet_aton(source_ip))
             response = receive_exact(channel, 20)
             if struct.unpack("<I", response[:4])[0] != self.pid:
                 raise ValueError("Companion process changed")
             local = parse_address(response[4:] + bytes(12))
             if local[0] != source_ip or not local[1]:
                 raise ValueError("Companion returned an invalid source endpoint")
+            return channel, local
+        except BaseException:
+            channel.close()
+            raise
+
+    def connect(self, bridge, native_pid, identity, source_ip, original):
+        if not native_pid or identity != self.identity:
+            return socket.create_connection(original, timeout=5), False
+        channel, local = self.reserve(source_ip)
+        try:
             target = bridge.select_route(self.pid, identity, local, original)
             if target == original:
                 channel.close()

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Fixed-scope launchd service. No user commands, paths or executable code accepted."""
+"""WoW TCP launchd service. No user commands, paths or executable code accepted."""
 import argparse
+import ipaddress
 import json
 import os
 import pwd
@@ -19,6 +20,7 @@ from wine_socket import ReloadingWineSocketAdapter
 UID = os.getuid()
 USER_HOME = Path.home()
 TARGETS = ['64.224.24.0/21:3724', '24.105.0.0/18:3724']
+BASE_NETWORKS = tuple(ipaddress.IPv4Network(t.split(':')[0]) for t in TARGETS)
 ANCHOR = f'com.apple/cheaux.exitlag.auto.{UID}'
 HERE = Path(__file__).resolve().parent
 RUNTIME = runtime_for(UID)
@@ -68,12 +70,79 @@ def release_lease():
     path.unlink()
 
 
+def active_relay_metrics(snapshot):
+    # Lifetime counters include closed connections. A reconnect must receive
+    # its own response before the launcher can report a working TCP relay.
+    flows = [f for f in snapshot.get('flows', ()) if f.get('active') and f.get('relay')]
+    return dict(relay_active=len(flows),
+                active_bytes_received=sum(f['bytes_received'] for f in flows))
+
+
+def extra_game_servers(resolver, uid):
+    """Only learn public IPv4 TCP/3724 peers from the game user's live WoW processes."""
+    listing = subprocess.check_output(['/bin/ps', '-U', str(uid), '-o', 'pid='],
+                                      text=True, timeout=1, stderr=subprocess.DEVNULL)
+    games = {}
+    for pid in map(int, listing.split()):
+        path = resolver.path(pid)
+        if path in resolver.identities:
+            games[pid] = path
+    if not games or len(games) > 16:
+        return set()
+    sockets = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-p', ','.join(map(str, games)),
+                              '-u', str(uid), '-i4TCP', '-sTCP:ESTABLISHED', '-Fpun'],
+                             capture_output=True, text=True, timeout=1)
+    if sockets.returncode:
+        return set()
+    pid, owned, found = None, False, set()
+    for line in sockets.stdout.splitlines():
+        if line.startswith('p'):
+            pid = int(line[1:]) if line[1:].isdecimal() else None
+            owned = False
+        elif line.startswith('u'):
+            owned = line == 'u' + str(uid)
+        elif owned and pid in games and line.startswith('n'):
+            peer = re.fullmatch(r'n[0-9.]+:[0-9]+->([0-9.]+):3724', line)
+            if not peer:
+                continue
+            try:
+                ip = ipaddress.IPv4Address(peer[1])
+            except ipaddress.AddressValueError:
+                continue
+            if (ip.is_global and not ip.is_multicast and not ip.is_reserved
+                    and not any(ip in network for network in BASE_NETWORKS)
+                    and resolver.path(pid) == games[pid]):
+                found.add(str(ip))
+    return found
+
+
+class GameServers:
+    """Session-only /32 rules for reconnects. Established sockets keep their route."""
+    def __init__(self):
+        self.last_seen = {}
+        self.next_scan = 0
+
+    def targets(self, resolver, uid, now):
+        if now >= self.next_scan:
+            self.next_scan = now + 8
+            try:
+                current = extra_game_servers(resolver, uid)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                current = set()
+            self.last_seen.update((ip, now) for ip in current)
+            latest = sorted(self.last_seen.items(), key=lambda pair: (-pair[1], pair[0]))
+            self.last_seen = {ip: stamp for ip, stamp in latest[:16] if now - stamp < 1800}
+        return TARGETS + [ip + '/32:3724' for ip in sorted(self.last_seen)]
+
+
 class Session:
     def __init__(self):
         self.bridge = None
         self.active = False
         self.token = RUNTIME / 'session.token'
         self.rules = RUNTIME / 'anchor.conf'
+        self.servers = GameServers()
+        self.installed_targets = None
 
     def start(self):
         identities = load_identities(HERE / 'games.auto.map')
@@ -93,7 +162,19 @@ class Session:
             raise
 
     def enable(self):
+        now = time.monotonic()
+        if self.active and now < self.servers.next_scan:
+            return
+        targets = self.servers.targets(self.bridge.identities, UID, now)
         if self.active:
+            if targets != self.installed_targets:
+                # A PF anchor replacement retains existing states. A failed
+                # optional refresh should leave games on their current routes.
+                try:
+                    self.load_targets(targets)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    self.servers.next_scan = time.monotonic() + 30
+                    print('Could not refresh WoW destinations. Keeping active rules.', flush=True)
             return
         previous = command('/sbin/pfctl', '-s', 'info')
         if not re.search(r'Status:\s*Enabled', previous.stdout):
@@ -106,20 +187,26 @@ class Session:
                 out.write(match[1] + '\n')
                 out.flush()
                 os.fsync(out.fileno())
-        self.rules.write_text(make_rules(UID, 51901, TARGETS))
-        self.rules.chmod(0o600)
         # Set first so even a partial pfctl failure invokes cleanup.
         self.active = True
+        self.load_targets(targets)
+
+    def load_targets(self, targets):
+        self.rules.write_text(make_rules(UID, 51901, targets))
+        self.rules.chmod(0o600)
         command('/sbin/pfctl', '-a', ANCHOR, '-f', str(self.rules))
+        self.installed_targets = targets
 
     def disable(self):
         if self.active:
             command('/sbin/pfctl', '-a', ANCHOR, '-F', 'all')
             self.active = False
+            self.installed_targets = None
         release_lease()
 
     def close(self):
         self.disable()
+        self.servers = GameServers()
         if self.bridge:
             self.bridge.close()
             self.bridge = None
@@ -197,7 +284,8 @@ def main():
                 stage, message = 'error', 'The routing helper is retrying. Ordinary routing is active.'
             value = dict(version=1, epoch=epoch, pid=os.getpid(), stage=stage, message=message,
                          routing=session.active, requested=requested, updated_at=time.time(),
-                         relay_active=sum(bool(f.get('active') and f.get('relay')) for f in snapshot.get('flows', [])),
+                         extra_tcp_servers=max(0, len(session.installed_targets or ()) - len(TARGETS)),
+                         **active_relay_metrics(snapshot),
                          bytes_sent=snapshot.get('relay_bytes_sent', 0), bytes_received=snapshot.get('relay_bytes_received', 0),
                          errors=snapshot.get('errors', 0), adapter_errors=snapshot.get('adapter_errors', 0),
                          shim_connected=snapshot.get('shim_connected', False))

@@ -21,7 +21,91 @@ from test_wine_socket import AdapterServer
 from wine_socket import ReloadingWineSocketAdapter
 from bridge import load_identities
 
+
+class GameServers(unittest.TestCase):
+    def scan(self, sockets, changed=False):
+        resolver = mock.Mock(identities={'/App/WoW': 'Wow.exe'})
+        def path(pid):
+            return '/App/WoW' if pid == 80 else '/App/Other'
+        resolver.path.side_effect = ['/App/WoW', '/App/Other', '/App/Reused'] if changed else path
+        with mock.patch.object(service.subprocess, 'check_output', return_value='80\n90\n'), \
+                mock.patch.object(service.subprocess, 'run', return_value=mock.Mock(
+                    returncode=0, stdout=sockets)) as query:
+            result = service.extra_game_servers(resolver, 501)
+        command = query.call_args.args[0]
+        self.assertIn('-sTCP:ESTABLISHED', command)
+        self.assertIn('-i4TCP', command)
+        self.assertEqual(command[command.index('-p') + 1], '80')
+        self.assertEqual(command[command.index('-u') + 1], '501')
+        return result
+
+    def test_only_public_exact_game_peers_and_no_base_network_duplicates(self):
+        peers = ['8.8.8.8:3724', '1.1.1.1:443', '10.0.0.0:3724', '127.0.0.1:3724',
+                 '0.0.0.0:3724', '224.0.0.1:3724', '255.255.255.255:3724',
+                 '24.105.52.5:3724', '64.224.25.1:3724', '1.2.3.999:3724',
+                 '169.254.10.1:3724', '100.64.0.1:3724', '[::1]:3724',
+                 '1.2.3.4/24:3724', '2.2.2.2:3724 extra']
+        sockets = 'p80\nu501\n' + ''.join('n192.0.2.2:55555->' + peer + '\n' for peer in peers)
+        sockets += 'p90\nu501\nn192.0.2.2:1->8.8.4.4:3724\np80\nu502\nn192.0.2.2:2->9.9.9.9:3724\n'
+        self.assertEqual(self.scan(sockets), {'8.8.8.8'})
+        self.assertFalse(self.scan('p80\nu501\nn192.0.2.2:1->8.8.8.8:3724', changed=True))
+
+    def test_reconnect_cache_is_bounded_expires_and_tolerates_query_failure(self):
+        entries = service.GameServers()
+        with mock.patch.object(service, 'extra_game_servers',
+                               side_effect=[{f'8.8.8.{i}' for i in range(1, 30)}, OSError(), set()]) as observe:
+            first = entries.targets(None, 501, 0)
+            self.assertEqual(len(first), len(service.TARGETS) + 16)
+            self.assertTrue(all(host.endswith('/32:3724') for host in first[len(service.TARGETS):]))
+            self.assertEqual(entries.targets(None, 501, 5), first)
+            self.assertEqual(observe.call_count, 1)
+            self.assertEqual(entries.targets(None, 501, 10), first)
+            self.assertEqual(entries.targets(None, 501, 1800), service.TARGETS)
+
+    def test_refresh_changes_only_the_owned_anchor_on_a_new_destination(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(service, 'RUNTIME', Path(folder)), \
+                mock.patch.object(service, 'UID', 501), \
+                mock.patch.object(service, 'extra_game_servers', return_value={'8.8.8.8'}), \
+                mock.patch.object(service, 'command') as command, \
+                mock.patch.object(service.time, 'monotonic', side_effect=[1, 2, 9]):
+            session = service.Session()
+            session.bridge = mock.Mock()
+            session.active = True
+            session.installed_targets = service.TARGETS
+            session.enable()
+            session.enable()
+            session.enable()
+            command.assert_called_once_with('/sbin/pfctl', '-a', service.ANCHOR, '-f', str(session.rules))
+            self.assertIn('8.8.8.8/32 port 3724', session.rules.read_text())
+            self.assertNotIn('proto udp', session.rules.read_text())
+            session.close()
+            self.assertFalse(session.servers.last_seen)
+            self.assertFalse(session.rules.exists())
+
+
 class Records(unittest.TestCase):
+    def test_live_bytes_exclude_closed_and_direct_flows(self):
+        snapshot = dict(relay_bytes_received=4200, flows=[
+            dict(active=False, relay=True, bytes_received=4200),
+            dict(active=True, relay=False, bytes_received=200),
+            dict(active=True, relay=True, bytes_received=0)])
+        metrics = service.active_relay_metrics(snapshot)
+        self.assertEqual(metrics, dict(relay_active=1, active_bytes_received=0))
+        progress = agent.RelayProgress()
+        self.assertEqual(progress.received(dict(metrics, bytes_received=4200)), 0)
+        snapshot['flows'][2]['bytes_received'] = 42
+        self.assertEqual(progress.received(service.active_relay_metrics(snapshot)), 42)
+
+    def test_old_helper_waits_for_new_bytes_after_disconnect(self):
+        progress = agent.RelayProgress()
+        self.assertEqual(progress.received(dict(relay_active=1, bytes_received=1500)), 1500)
+        self.assertEqual(progress.received(dict(relay_active=0, bytes_received=1500)), 0)
+        self.assertEqual(progress.received(None), 0)
+        self.assertEqual(progress.received(dict(relay_active=1, bytes_received=1500)), 0)
+        self.assertEqual(progress.received(dict(relay_active=1, bytes_received=1503)), 3)
+        self.assertEqual(progress.received(dict(relay_active=1, bytes_received=12)), 12)
+
     def test_launcher_read_lock_does_not_stop_status_publication(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(agent, 'STATE', Path(folder)):
             path = Path(folder) / 'launcher-status.json'
@@ -104,10 +188,18 @@ class Lifecycle(unittest.TestCase):
                     mock.patch.object(agent, 'client_pids', side_effect=scan), \
                     mock.patch.object(agent, 'stop_clients'), \
                     mock.patch.object(agent, 'start_client') as launch, \
+                    mock.patch.object(agent, 'reset_client_runtime') as reset, \
                     mock.patch.object(agent.time, 'sleep', side_effect=advance), \
                     mock.patch('bridge_setup.core.find_client', return_value=executable):
+                recovery = mock.Mock()
+                recovery.attach_mock(launch, 'launch')
+                recovery.attach_mock(reset, 'reset')
                 agent.main()
-            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(recovery.mock_calls, [
+                mock.call.launch(executable, mock.ANY),
+                mock.call.reset(mock.ANY),
+                mock.call.launch(executable, mock.ANY, alternate_renderer=True),
+            ])
             lease.assert_called_once_with(9999)
             lease.return_value.close.assert_called_once()
             self.assertEqual(json.loads((state / 'launcher-status.json').read_text())['client_pid'], 5678)
@@ -184,7 +276,7 @@ class Lifecycle(unittest.TestCase):
                 mock.patch('window_driver.install_window_driver', return_value='current'), \
                 mock.patch.object(agent.subprocess, 'run', side_effect=lambda *args, **kwargs: order.append(('boot', args, kwargs))), \
                 mock.patch.object(agent.subprocess, 'Popen', side_effect=lambda *args, **kwargs: order.append(('dashboard', args, kwargs))):
-            agent.start_client(executable, None)
+            agent.start_client(executable, None, alternate_renderer=True)
         self.assertEqual([item[0] for item in order], ['boot', 'dashboard'])
         self.assertEqual(order[0][1][0][1:], ['cmd.exe', '/d', '/c', 'exit', '0'])
         self.assertEqual(order[0][2]['env']['WINEPREFIX'], str(agent.STATE / 'prefix'))
@@ -192,6 +284,17 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(order[0][2]['env']['EXITLAG_NETD_TOKEN'],
                          'Z:/var/run/cheaux-exitlag-%s/session.token' % os.getuid())
         self.assertTrue(order[0][2]['check'])
+        self.assertEqual(order[1][1][0][-2:], ['--bridge-launch', '--vulkan'])
+
+    def test_reset_waits_for_the_dedicated_wineserver(self):
+        with mock.patch.object(agent.subprocess, 'run') as run:
+            agent.reset_client_runtime(None)
+        wineserver = str(agent.STATE / 'runtime/bin/wineserver')
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [[wineserver, '-k'], [wineserver, '-w']])
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs['env']['WINEPREFIX'], str(agent.STATE / 'prefix'))
+        self.assertTrue(run.call_args.kwargs['check'])
 
     def test_failed_runtime_initialization_does_not_open_a_broken_login(self):
         with mock.patch('client_app.prepare_client_app', return_value=Path('/private/test/ExitLag.app')), \
@@ -219,8 +322,10 @@ class Lifecycle(unittest.TestCase):
                 service.configure_user(uid)
 
     def test_pf_changes_are_limited_to_the_fixed_anchor_and_scope(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(service, 'RUNTIME', Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(service, 'RUNTIME', Path(folder)), \
+                mock.patch.object(service, 'extra_game_servers', return_value=set()):
             session = service.Session()
+            session.bridge = mock.Mock()
             result = mock.Mock(stdout='Status: Enabled', stderr='')
             with mock.patch.object(service, 'command', return_value=result) as command, mock.patch.object(service, 'release_lease') as release:
                 session.enable()

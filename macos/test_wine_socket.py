@@ -8,6 +8,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import bridge as b
 import test_bridge
 from test_bridge import Shim
@@ -84,6 +85,38 @@ class AdapterFlowTests(unittest.TestCase):
             self.assertEqual(self.routed.peers, [])
         finally:
             adapter.close()
+
+
+class ReservationTests(unittest.TestCase):
+    def test_udp_reservation_is_explicit_and_sends_no_game_data(self):
+        token = secrets.token_bytes(32)
+        adapter = WineSocketAdapter(4321, 'Forever', token, 51903)
+        local = ('127.0.0.1', 40001)
+        for udp, prefix in ((False, b'EWS1'), (True, b'EWU1')):
+            client, peer = socket.socketpair()
+            with self.subTest(udp=udp), client, peer, \
+                    mock.patch.object(socket, 'create_connection', return_value=client) as connect:
+                peer.settimeout(1)
+                peer.sendall(struct.pack('<I', 4321) + b.address_bytes(local)[:16])
+                channel, actual = adapter.reserve(local[0], udp=udp)
+                connect.assert_called_once_with(('127.0.0.1', 51903), timeout=5)
+                self.assertIs(channel, client)
+                self.assertEqual(actual, local)
+                channel.close()
+                self.assertEqual(b.receive_exact(peer, 40), prefix + token + socket.inet_aton(local[0]))
+                self.assertEqual(peer.recv(1), b'')
+
+    def test_bad_udp_owner_or_source_closes_reservation(self):
+        adapter = WineSocketAdapter(4321, 'Forever', secrets.token_bytes(32), 51903)
+        for pid, host, port in ((1, '127.0.0.1', 40001), (4321, '127.0.0.2', 40001),
+                                (4321, '127.0.0.1', 0)):
+            with self.subTest(pid=pid, host=host, port=port):
+                client, peer = socket.socketpair()
+                with client, peer, mock.patch.object(socket, 'create_connection', return_value=client):
+                    peer.sendall(struct.pack('<I', pid) + b.address_bytes((host, port))[:16])
+                    with self.assertRaises(ValueError):
+                        adapter.reserve('127.0.0.1', udp=True)
+                    self.assertEqual(client.fileno(), -1)
 
 
 class ConfigurationTests(unittest.TestCase):

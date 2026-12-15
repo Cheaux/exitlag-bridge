@@ -421,7 +421,8 @@ class Bridge:
             # Both local forwarding legs carry latency-sensitive small game
             # packets. Do not introduce Nagle buffering between proxies.
             client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            remote.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if remote.family != socket.AF_UNIX:
+                remote.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             # A character-selection socket can legitimately be quiet for minutes.
             # Poll for readability so shutdown remains responsive, without
             # turning an idle receive into a forced game disconnect.

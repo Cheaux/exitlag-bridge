@@ -131,18 +131,16 @@ def extract(archive, destination):
 
 
 def replace_tree(source, target):
-    """Install only into a new target; never replace an unverified directory."""
+    """Move the private, verified extraction into a new runtime on the same volume."""
     source, target = Path(source), Path(target)
     if target.exists() or target.is_symlink():
         raise ValueError('Setup target already exists')
-    staging = Path(tempfile.mkdtemp(prefix='.runtime-', dir=target.parent))
-    staging.rmdir()
-    try:
-        shutil.copytree(source, staging, symlinks=True)
-        staging.rename(target)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError('Expected an extracted runtime directory')
+    source.resolve().relative_to(target.parent.resolve())
+    # Setup extracts inside the state directory. A second copy of the whole
+    # Wine tree costs hundreds of MiB on small disks and is unnecessary.
+    source.rename(target)
 
 
 class State:

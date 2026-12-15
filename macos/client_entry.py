@@ -15,7 +15,8 @@ def main():
     app = Path(__file__).resolve().parents[2]
     state = app.parent
     config = json.loads((app / 'Contents/Resources/client.json').read_text())
-    if sys.argv[1:] != ['--bridge-launch']:
+    arguments = sys.argv[1:]
+    if arguments not in (['--bridge-launch'], ['--bridge-launch', '--vulkan']):
         os.execv('/usr/bin/open', ['open', '-a', config['bridge_app']])
     prefix = state / 'prefix'
     client = prefix / config['client_relative']
@@ -23,12 +24,30 @@ def main():
     if client.name != 'ExitLag.exe':
         raise ValueError('Unexpected client executable')
     environment = os.environ.copy()
+    for key in ('EXITLAG_MAC_UDP_TOKEN', 'EXITLAG_NFAPI_TRACE'):
+        environment.pop(key, None)
+    # The separate one-shot diagnostic runs as this user. Its private
+    # credential is independent of the installed routing service.
+    trial = state / '.udp-trial'
+    proof = trial / 'session.token'
+    try:
+        directory, token = trial.lstat(), proof.lstat()
+        if (stat.S_ISDIR(directory.st_mode) and directory.st_uid == os.getuid()
+                and not directory.st_mode & 0o077 and stat.S_ISREG(token.st_mode)
+                and token.st_uid == os.getuid() and token.st_nlink == 1
+                and not token.st_mode & 0o077 and token.st_size == 64):
+            environment['EXITLAG_MAC_UDP_TOKEN'] = 'Z:' + str(proof)
+    except OSError:
+        pass
     for key in ('QT_QUICK_BACKEND', 'QT_OPENGL', 'WINELOADER', 'WINEDLLPATH', 'WINELOADERNOEXEC'):
         environment.pop(key, None)
+    if arguments == ['--bridge-launch', '--vulkan']:
+        environment['QSG_RHI_BACKEND'] = 'vulkan'
+    else:
+        # The Vulkan surface can return black after Dock restore.
+        environment.update(QSG_RHI_BACKEND='opengl', QT_OPENGL='software')
     environment.update(WINEPREFIX=str(prefix), WINEDEBUG='-all', MVK_CONFIG_LOG_LEVEL='0',
-                       # The Vulkan surface can return black after Dock restore.
-                       # Use Qt's bundled software OpenGL for this UI only.
-                       QSG_RHI_BACKEND='opengl', QT_OPENGL='software', QSG_RENDER_LOOP='basic',
+                       QSG_RENDER_LOOP='basic',
                        # Qt falls back to Windows message timers when its
                        # precision timer is unavailable under Wine.
                        EXITLAG_MACOS_SAFE_QT_TIMERS='1', EXITLAG_NETD='127.0.0.1:51900',

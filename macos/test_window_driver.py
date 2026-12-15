@@ -6,6 +6,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installers'))
 import window_driver as driver
 
 sha = lambda data: hashlib.sha256(data).hexdigest()

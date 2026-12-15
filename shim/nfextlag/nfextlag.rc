@@ -5,8 +5,13 @@
 #define VFT2_DRV_NETWORK 6
 
 VS_VERSION_INFO VERSIONINFO
+#ifdef EXITLAG_CLIENT_525
+FILEVERSION 1,7,3,4
+PRODUCTVERSION 1,7,3,4
+#else
 FILEVERSION 1,7,1,6
 PRODUCTVERSION 1,7,1,6
+#endif
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -19,11 +24,19 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "exitlag-linux compatibility project"
             VALUE "FileDescription", "Presence-only stand-in for the nfextlag NetFilter driver (Wine)"
+#ifdef EXITLAG_CLIENT_525
+            VALUE "FileVersion", "1.7.3.4"
+#else
             VALUE "FileVersion", "1.7.1.6"
+#endif
             VALUE "InternalName", "nfextlag"
             VALUE "OriginalFilename", "nfextlag.sys"
             VALUE "ProductName", "exitlag-linux nfextlag stub"
+#ifdef EXITLAG_CLIENT_525
+            VALUE "ProductVersion", "1.7.3.4"
+#else
             VALUE "ProductVersion", "1.7.1.6"
+#endif
         END
     END
     BLOCK "VarFileInfo"

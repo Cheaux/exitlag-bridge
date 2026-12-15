@@ -5,24 +5,61 @@ It uses the official ExitLag Windows client under Wine and a native routing
 backend. [Download installers](https://github.com/Cheaux/exitlag-bridge/releases)
 or read the [full installation guide](../installers/README.md).
 
-ExitLag 5.24.2 currently stops before sign-in under Wine on Linux and macOS. The gameplay results below were recorded with earlier versions. [Compatibility report](compatibility.md).
-
 ## Does ExitLag work on Linux?
 
-World of Warcraft Classic Era gameplay has been verified on **Arch Linux** with
-the original bridge. The maintainer also played WoW Forever on Linux. Use the
-[same Linux installer and setup guide](linux.md) for Arch Linux and Ubuntu 22.04/24.04. The packaged
-x86_64 Linux app provides graphical setup, exact native
-executable or Wine/Proton-prefix mappings, and a privileged nftables/NFQUEUE
-backend. Ubuntu 22.04 and 24.04 installer checks pass. Game support depends on the
-client's routing callback and the transport; it is not guaranteed for all games.
+Bridge 0.4.1 started ExitLag 5.25.0 in Arch Linux and Ubuntu VMs. Live game
+routing still needs testing with this version on a Linux PC. Earlier versions
+supported WoW Classic Era on Arch and WoW Forever on Linux.
+See the [Linux guide](linux.md) and [test results](compatibility.md).
+
+## Which version should I use for “Wrong DLL present”?
+
+This error affected ExitLag 5.24.2 under Wine. The new compatibility files
+target the official 5.25.0 x64 client. Use [Bridge 0.4.1](../installers/README.md)
+and keep the existing Wine prefix when upgrading. If the error persists,
+include your distribution, bridge version and exact ExitLag version in
+[issue #1](https://github.com/Cheaux/exitlag-bridge/issues/1).
 
 ## Can I use ExitLag on a Mac?
 
 The experimental Mac installer targets Apple Silicon and macOS 15+. Actual live
-testing used Apple Silicon and macOS 27.2. The maintainer played WoW Classic Era and WoW Forever
-on Mac before ExitLag 5.24.2. The current Mac adapter is WoW-specific, supports IPv4 TCP, and does not implement UDP or IPv6 routing.
+testing used Apple Silicon and macOS 27.2. WoW Classic Era world gameplay works.
+In WoW Forever, ExitLag 5.25.0 kept an IPv4 TCP relay active after entering
+the world. The game also opened a separate UDP connection outside the bridge.
+The Mac adapter supports selected WoW IPv4 TCP connections only.
 No Intel Mac binary is provided. The Mac installers are unsigned and not notarized.
+
+## Why is the Mac dashboard flashing white?
+
+The dashboard can stop drawing while its Wine process is still running.
+The launcher's crash recovery waits for a crash report and a process exit,
+so it may leave that window open. In one 5.25.0 session a clean restart
+restored the window with the same graphics settings. The trigger
+remains unknown.
+
+If the app stays blank, check **Show routing status** in the bridge menu.
+When no game is connected, choose
+**Quit ExitLag Bridge** from the menu bar, wait for the bridge and the
+dashboard to close, then reopen **ExitLag Bridge**. Wait for the dashboard
+and apply your game route before reconnecting. Keep the Wine folder and
+your saved settings in place.
+
+## Why can Home and World latency differ on Mac?
+
+Check the protocol and number of active connections in ExitLag. One TCP
+entry reports latency for that connection. In a Forever session with a
+separate UDP stream, Home tracked the relayed TCP latency closely while
+World was slower. The UDP route count in the dashboard sets a preference
+for UDP traffic that reaches the client. It cannot enable UDP interception
+in the Mac helper. Enabling IPv6 in WoW also requires an IPv6 internet route
+to reach a server over IPv6.
+
+Run `python3 macos/doctor.py --wow` in the repository while in the world.
+It counts established TCP/3724 sockets, matching local proxy connections
+and connected IPv4 UDP sockets. It cannot identify which socket supplies a
+latency reading. The current source build remembers extra WoW TCP servers
+for reconnects. It cannot migrate a connection that is already open.
+Compare Home and World after reconnecting and after changing zones.
 
 ## Is ExitLag Bridge free? Do I still need an ExitLag subscription?
 

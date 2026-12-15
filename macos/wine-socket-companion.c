@@ -76,11 +76,13 @@ static DWORD __stdcall worker(void *arg) {
     setsockopt(c->local, 0xffff, 0x1006, &timeout, 4);
     setsockopt(c->local, 0xffff, 0x1005, &timeout, 4);
     if (!exact(c->local, request, sizeof(request), 0)) goto done;
-    if (request[0] != 'E' || request[1] != 'W' || request[2] != 'S' || request[3] != '1') goto done;
+    if (request[0] != 'E' || request[1] != 'W' ||
+        (request[2] != 'S' && request[2] != 'U') || request[3] != '1') goto done;
+    int reserve_udp = request[2] == 'U';
     unsigned int different = 0;
     for (int i = 0; i < 32; ++i) different |= token[i] ^ request[4 + i];
     if (different) goto done;
-    c->relay = socket(2, 1, 6);
+    c->relay = reserve_udp ? socket(2, 2, 17) : socket(2, 1, 6);
     if (c->relay == INVALID_SOCKET) goto done;
     ADDRESS local = {2, 0, 0, {0}};
     for (int i = 0; i < 4; ++i) ((unsigned char *)&local.address)[i] = request[36 + i];
@@ -89,6 +91,13 @@ static DWORD __stdcall worker(void *arg) {
     if (getsockname(c->relay, &local, &size) || size != sizeof(local)) goto done;
     DWORD pid = GetCurrentProcessId();
     if (!exact(c->local, &pid, 4, 1) || !exact(c->local, &local, sizeof(local), 1)) goto done;
+    if (reserve_udp) {
+        /* Reserve a real, Wine-owned endpoint for UDP callbacks. No external
+         * destination or game data is accepted on this control channel. */
+        char pulse;
+        while (recv(c->local, &pulse, 1, 0) == 1 && pulse == 'U') {}
+        goto done;
+    }
     ADDRESS target;
     if (!exact(c->local, &target, sizeof(target), 0)) goto done;
     if (target.family != 2 || !target.port || ((unsigned char *)&target.address)[0] != 127) goto done;

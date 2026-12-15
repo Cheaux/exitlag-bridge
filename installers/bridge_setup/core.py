@@ -17,9 +17,10 @@ import tempfile
 import time
 from .util import State, digest, download, extract, private_json, replace_tree
 from .pe import check as check_abi
+from .client_compat import install_client_compat, restore_client_compat
 
 CATALOG = json.loads(Path(__file__).with_name('catalog.json').read_text())
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 
 
 def console_output(data):
@@ -253,8 +254,16 @@ class Setup:
         except RuntimeError:
             self.command([self.wine, 'sc.exe', 'create', 'nfextlag', 'type=', 'kernel',
                           'start=', 'demand', 'binPath=', r'C:\windows\system32\drivers\nfextlag.sys'])
-        self.record.update(complete=True, client_relative=str(client.relative_to(self.prefix)),
+        self.record.update(complete=False, client_relative=str(client.relative_to(self.prefix)),
                            client_sha256=digest(client), shim_sha256=expected, driver_sha256=driver_hash)
+        # Save the base component hashes and vendor backups before switching to
+        # a version-specific profile. Never mark a half-applied profile ready.
+        self.state.save(self.record)
+        result = install_client_compat(self.state.path, client, self.payloads)
+        if result == 'preserved':
+            raise ValueError('Unrecognized Wine components were preserved. Check the private runtime before retrying.')
+        self.record = self.state.load()
+        self.record['complete'] = True
         self.state.save(self.record)
         self.emit('complete', 'ExitLag is ready. Sign in directly in the official client.')
         return client
@@ -301,6 +310,7 @@ def main(argv=None):
             state.purge()
         else:
             record = state.load()
+            restore_client_compat(state.path)
             if record.get('client_relative'):
                 client = state.relative('prefix/' + record['client_relative'])
                 replacements = [(client.parent / 'nfapi.dll', 'shim_sha256', 'vendor_nfapi_backup'),

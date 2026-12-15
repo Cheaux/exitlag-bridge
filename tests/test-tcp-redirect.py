@@ -10,6 +10,7 @@ removes the dedicated nftables table.
 """
 
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -21,7 +22,7 @@ from pathlib import Path
 
 
 MAGIC = 0x314C5845
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 ORIGINAL_IP = "198.51.100.1"
 ORIGINAL_PORT = 65000
 IPC_PORT = 51901  # deliberately not the live ExitLag shim's default 51900
@@ -39,19 +40,25 @@ def receive_exact(sock, length):
 
 
 def receive_frame(sock):
-    magic, message_type, _flags, length = struct.unpack("<IHHI", receive_exact(sock, 12))
-    if magic != MAGIC:
-        raise RuntimeError(f"bad IPC magic {magic:#x}")
-    return message_type, receive_exact(sock, length)
+    while True:
+        magic, message_type, _flags, length = struct.unpack("<IHHI", receive_exact(sock, 12))
+        if magic != MAGIC or length > 131072:
+            raise RuntimeError("invalid IPC frame")
+        if (message_type, length) != (0x0003, 0):
+            return message_type, receive_exact(sock, length)
+        send_frame(sock, 0x0004, b"")
 
 
 def send_frame(sock, message_type, payload):
     sock.sendall(struct.pack("<IHHI", MAGIC, message_type, 0, len(payload)) + payload)
 
 
+NFT = shutil.which("nft", path="/usr/sbin:/usr/bin") or "/usr/sbin/nft"
+
+
 def table_exists():
     return subprocess.run(
-        ["/usr/bin/nft", "list", "table", "inet", "exitlag"],
+        [NFT, "list", "table", "inet", "exitlag"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ).returncode == 0
@@ -70,7 +77,7 @@ def wait_for_log(log_path, text, process, seconds=5):
 
 def main():
     if os.geteuid() != 0:
-        print("run as root: sudo backend/test-tcp-redirect.py", file=sys.stderr)
+        print("run as root: sudo tests/test-tcp-redirect.py", file=sys.stderr)
         return 2
     if table_exists():
         print("refusing to touch pre-existing table inet exitlag", file=sys.stderr)
@@ -103,6 +110,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="exitlag-tcp-test-") as temp_dir:
         log_path = Path(temp_dir) / "netd.log"
+        token_path = Path(temp_dir) / "test.token"
         try:
             helper = subprocess.Popen([
                 str(ROOT / "backend/exitlag-netd"),
@@ -111,6 +119,7 @@ def main():
                 "--timeout-ms", "1000",
                 "--apply-tcp",
                 "--log", str(log_path),
+                "--token-file", str(token_path), "--peer-uid", str(os.getuid()),
             ])
             wait_for_log(log_path, "bound NFQUEUE 0", helper)
 
@@ -125,7 +134,9 @@ def main():
             table_installed = True
 
             shim = socket.create_connection(("127.0.0.1", IPC_PORT), timeout=3)
-            send_frame(shim, 0x0001, struct.pack("<IIQ", PROTOCOL_VERSION, 4242, 0))
+            shim.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            send_frame(shim, 0x0001, struct.pack("<IIQ32s", PROTOCOL_VERSION, 4242, 0,
+                                                 bytes.fromhex(token_path.read_text().strip())))
             message_type, acknowledgement = receive_frame(shim)
             if message_type != 0x0002 or struct.unpack("<IIQ", acknowledgement)[0] != PROTOCOL_VERSION:
                 raise RuntimeError("invalid helper HELLO acknowledgement")
@@ -162,6 +173,16 @@ def main():
 
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
                 client.settimeout(5)
+                if "--reuse" in sys.argv[1:]:
+                    # A new SYN can reuse a TCP tuple before its old map entry
+                    # expires. Seed the old mapping without sending any data.
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                        route.connect((ORIGINAL_IP, ORIGINAL_PORT))
+                        client.bind((route.getsockname()[0], 0))
+                    host, port = client.getsockname()
+                    old = f"add element inet exitlag tcp_redirect_v4 {{ {host} . {port} . " \
+                          f"{ORIGINAL_IP} . {ORIGINAL_PORT} timeout 10s : 127.0.0.1 . 1 }}\n"
+                    subprocess.run([NFT, "-f", "-"], input=old, text=True, check=True)
                 client.connect((ORIGINAL_IP, ORIGINAL_PORT))
                 observed["client_local"] = client.getsockname()
                 observed["client_peer"] = client.getpeername()
@@ -176,7 +197,7 @@ def main():
                 raise worker_errors[0]
 
             ruleset = subprocess.run(
-                ["/usr/bin/nft", "list", "table", "inet", "exitlag"],
+                [NFT, "list", "table", "inet", "exitlag"],
                 check=True,
                 text=True,
                 capture_output=True,

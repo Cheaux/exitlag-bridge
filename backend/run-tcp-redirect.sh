@@ -30,6 +30,7 @@ runtime_guard_acquire "$repo_root"
 
 mkdir -p "$(dirname "$log")"
 cleanup() {
+    trap '' HUP INT TERM
     set +e
     [[ -n "${exitlag_timer_pid:-}" ]] && kill "$exitlag_timer_pid" 2>/dev/null
     [[ -n "${netd_pid:-}" ]] && kill "$netd_pid" 2>/dev/null
@@ -45,8 +46,7 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+runtime_guard_defer_stop
 
 # Bind the fail-open queue first; only expose traffic to it once the helper is
 # alive. The empty DNAT map installed below has no effect by itself.
@@ -54,6 +54,7 @@ runtime_guard_spawn_helper "$repo_root/backend/exitlag-netd" \
     --queue "$queue" --port "$port" --apply-tcp "${identity_args[@]}" --log "$log"
 netd_pid=$exitlag_spawned_pid
 runtime_guard_record_helper "$netd_pid"
+runtime_guard_resume_stop
 for _ in {1..50}; do
     grep -q "bound NFQUEUE $queue" "$log" 2>/dev/null && break
     kill -0 "$netd_pid" 2>/dev/null || { echo "exitlag-netd exited during startup; see $log" >&2; exit 3; }
@@ -61,8 +62,7 @@ for _ in {1..50}; do
 done
 grep -q "bound NFQUEUE $queue" "$log" 2>/dev/null || { echo "exitlag-netd did not become ready; see $log" >&2; exit 3; }
 
-QUEUE_NUM="$queue" TEST_DEST="$TEST_DEST" "$repo_root/backend/nft-setup.sh" >/dev/null
-table_installed=1
+QUEUE_NUM="$queue" TEST_DEST="$TEST_DEST" runtime_guard_install_table "$repo_root/backend/nft-setup.sh"
 echo "active TCP redirect ready (scope: $TEST_DEST, queue $queue)"
 echo "exitlag-netd pid=$netd_pid  log=$log"
 [[ -n "$duration" ]] && echo "running for ${duration}s; callback errors and unsupported mutations fail open" \

@@ -31,9 +31,10 @@ def main():
         parser.error('The Wine Mac driver must be built on macOS')
     BUILD.mkdir(parents=True, exist_ok=True)
     source_archive = download(CATALOG['wine-source'], CACHE)
-    patches = [REPO / 'macos/wine-patches' / name for name in (
+    window_patches = [REPO / 'macos/wine-patches' / name for name in (
         '0001-preserve-exitlag-cropped-window-frame.patch',
         '0002-use-exitlag-transparent-dock-icon.patch')]
+    patches = [*window_patches, REPO / 'macos/wine-patches/0003-resolve-client-imports.patch']
     stock = download(CATALOG['wine-macos'], CACHE)
     with tarfile.open(stock) as archive:
         candidates = [m for m in archive if m.isfile() and m.name.endswith('/lib/wine/x86_64-unix/winemac.so')]
@@ -45,7 +46,7 @@ def main():
         shutil.rmtree(work)
     work.mkdir()
     # A mutable development cache may contain local files. Release source is
-    # extracted afresh from its verified archive before applying either patch.
+    # extracted afresh from its verified archive before applying the patches.
     source_base = work / 'source'
     extract(source_archive, source_base)
     copied = next(p for p in source_base.iterdir() if (p / 'configure').exists())
@@ -78,7 +79,7 @@ def main():
             raise RuntimeError('Compiled window driver contains an absolute home-directory path')
     manifest = dict(schema=1, project='exitlag-bridge', original_sha256=original_hash,
                     patched_sha256=digest(binary), source_commit=CATALOG['wine-source']['source_commit'],
-                    patch_sha256=hashlib.sha256(b''.join(p.read_bytes() for p in patches)).hexdigest(),
+                    patch_sha256=hashlib.sha256(b''.join(p.read_bytes() for p in window_patches)).hexdigest(),
                     runtime_archive_sha256=CATALOG['wine-macos']['sha256'])
     (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     (args.output / 'manifest.json').chmod(0o644)

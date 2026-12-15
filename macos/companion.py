@@ -67,6 +67,8 @@ class Companion:
         if destination.exists():
             digest = hashlib.sha256(destination.read_bytes()).hexdigest()
             accepted = {hashlib.sha256(binary.read_bytes()).hexdigest(),
+                        '59e8da771a72f906c2b527c867d8371969bc68d1cc34f2e3702dbe86aa2e7f86',
+                        'a4f8428e5c067262ff9c195a069501f2d5eb5846346baf82c6c370e2f9ed27e8',
                         '1355d6034330cfa446d6981910558d3dd827b914aa93aaf19c1ad9915a17e12e',
                         'b1c9c044983ca492985c1cf9a275047830b91cc8b60b040c07832f7f13765bb4'}
             if digest not in accepted:

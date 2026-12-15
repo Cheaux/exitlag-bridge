@@ -19,12 +19,17 @@
  *
  * Talks NFQUEUE over libmnl directly (libnetfilter_queue is not required).
  */
-#define _GNU_SOURCE
+/* Request the pre-C23 conversion interfaces also available on Ubuntu 22.04.
+ * On newer glibc, _GNU_SOURCE otherwise links strtol/sscanf to GLIBC_2.38. */
+#define _DEFAULT_SOURCE
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libmnl/libmnl.h>
+#ifdef EXL_LIBNFTABLES
+#include <nftables/libnftables.h>
+#endif
 #include <linux/netfilter.h>
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_queue.h>
@@ -41,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -434,7 +440,9 @@ static int udp_inode_present_in(const char *path, unsigned long wanted)
 /*
  * Map a socket inode to the PID that really owns it.
  *
- * Wine duplicates every application socket into `wineserver`, so a naive
+ * An explicitly mapped native executable that holds the socket takes
+ * precedence. For all other flows, Wine duplicates every application
+ * socket into `wineserver`, so a naive
  * first-match-wins scan over /proc fd tables credits nearly all Wine traffic to
  * wineserver and the game process is never seen. Candidates are therefore all
  * collected and ranked:
@@ -480,6 +488,63 @@ static int pid_is_wine_plumbing_num(int pid)
     return process_is_wine_plumbing(buf);
 }
 
+static int holds_socket(const char *pid_text, const char *want)
+{
+    char fdpath[320];
+    snprintf(fdpath, sizeof(fdpath), "/proc/%s/fd", pid_text);
+    DIR *fds = opendir(fdpath);
+    if (!fds) return 0;
+
+    int holds = 0;
+    struct dirent *fde;
+    while (!holds && (fde = readdir(fds))) {
+        char link[640], target[128];
+        snprintf(link, sizeof(link), "%s/%s", fdpath, fde->d_name);
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        if (n <= 0) continue;
+        target[n] = 0;
+        if (!strcmp(target, want)) holds = 1;
+    }
+    closedir(fds);
+    return holds;
+}
+
+/* A native game registered by exact path already gives us a short list.
+ * Check its real descriptors before walking the fd table of every process.
+ * Recheck the executable after the inode match. Wine-prefix mappings and
+ * misses go through the general holder ranking below. No PID is cached. */
+static int native_socket_owner(DIR *proc, const char *want, char *exe, size_t len)
+{
+    if (!g_identity_map_enabled || !g_identity_map_count) return 0;
+    unsigned int i;
+    for (i = 0; i < g_identity_map_count; ++i)
+        if (g_identity_map[i].source[0] == '/') break;
+    if (i == g_identity_map_count) return 0;
+
+    struct dirent *de;
+    while ((de = readdir(proc))) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[320], value[PATH_MAX];
+        snprintf(path, sizeof(path), "/proc/%s/exe", de->d_name);
+        ssize_t count = readlink(path, value, sizeof(value));
+        if (count <= 0 || (size_t)count >= sizeof(value) || (size_t)count >= len) continue;
+        value[count] = 0;
+        for (i = 0; i < g_identity_map_count; ++i)
+            if (!strcmp(value, g_identity_map[i].source)) break;
+        if (i == g_identity_map_count || process_is_wine_plumbing(de->d_name)) continue;
+        if (!holds_socket(de->d_name, want)) continue;
+        ssize_t size = readlink(path, exe, len);
+        if (size != count || memcmp(exe, value, (size_t)count)) continue;
+        exe[size] = 0;
+        int pid = atoi(de->d_name);
+        snprintf(g_last_candidates, sizeof(g_last_candidates), "%d:mapped-native", pid);
+        return pid;
+    }
+    rewinddir(proc);
+    return 0;
+}
+
+
 static int pid_for_inode(unsigned long inode, char *exe_out, size_t exe_len)
 {
     if (!inode) return 0;
@@ -489,28 +554,15 @@ static int pid_for_inode(unsigned long inode, char *exe_out, size_t exe_len)
     DIR *proc = opendir("/proc");
     if (!proc) return 0;
 
+    int mapped = native_socket_owner(proc, want, exe_out, exe_len);
+    if (mapped) { closedir(proc); return mapped; }
+
     int best = 0, best_rank = -1;
     g_last_candidates[0] = 0;
     struct dirent *de;
     while ((de = readdir(proc))) {
         if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-        char fdpath[320];
-        snprintf(fdpath, sizeof(fdpath), "/proc/%s/fd", de->d_name);
-        DIR *fds = opendir(fdpath);
-        if (!fds) continue;
-
-        int holds = 0;
-        struct dirent *fde;
-        while (!holds && (fde = readdir(fds))) {
-            char link[640], target[128];
-            snprintf(link, sizeof(link), "%s/%s", fdpath, fde->d_name);
-            ssize_t n = readlink(link, target, sizeof(target) - 1);
-            if (n <= 0) continue;
-            target[n] = 0;
-            if (!strcmp(target, want)) holds = 1;
-        }
-        closedir(fds);
-        if (!holds) continue;
+        if (!holds_socket(de->d_name, want)) continue;
 
         int rank;
         if (process_is_wine_plumbing(de->d_name)) rank = 0;
@@ -898,9 +950,11 @@ static int resolve_pid_path(unsigned int pid, char *out, size_t out_len)
             size_t len = strlen(arg);
             const char *dot = strstr(arg, ".exe");
             if (dot && (dot[4] == 0 || !strcmp(dot, ".exe.so"))) {
-                snprintf(out, out_len, "%s", arg);
-                char *tail = strstr(out, ".exe.so");
-                if (tail) tail[4] = 0;          /* Tibia.exe.so -> Tibia.exe */
+                /* Never report a truncated executable path as a valid identity. */
+                size_t size = (size_t)(dot - arg) + 4;  /* Tibia.exe.so -> Tibia.exe */
+                if (size >= out_len) return 0;
+                memcpy(out, arg, size);
+                out[size] = 0;
                 return 1;
             }
             i += len + 1;
@@ -1511,6 +1565,15 @@ static int udp_reinject_post_send(const struct exl_udp_datagram_req *req,
     return 0;
 }
 
+/* Older glibc exposes strcasestr only with GNU extensions. */
+static int executable_contains(const char *path, const char *needle)
+{
+    const size_t size = strlen(needle);
+    for (; *path; ++path)
+        if (strncasecmp(path, needle, size) == 0) return 1;
+    return 0;
+}
+
 static void observe_udp_packet(int queue_num, unsigned int packet_id, int family,
                                const void *src, const void *dst,
                                const unsigned char *l4, unsigned int l4_len,
@@ -1541,7 +1604,7 @@ static void observe_udp_packet(int queue_num, unsigned int packet_id, int family
     if (!endpoint || !endpoint->created_sent) {
         send_verdict(queue_num, packet_id, NF_ACCEPT); return;
     }
-    if (g_udp_exe && (!endpoint->exe[0] || !strcasestr(endpoint->exe, g_udp_exe))) {
+    if (g_udp_exe && !executable_contains(endpoint->exe, g_udp_exe)) {
         log_line("udp process gate: id=0x%llx pid=%d exe=%s does not match %s; ACCEPT unchanged",
                  endpoint->id, endpoint->linux_pid, endpoint->exe[0] ? endpoint->exe : "?", g_udp_exe);
         send_verdict(queue_num, packet_id, NF_ACCEPT); return;
@@ -1645,46 +1708,25 @@ static void observe_udp_packet(int queue_num, unsigned int packet_id, int family
     send_verdict(queue_num, packet_id, packet_verdict);
 }
 
-/*
- * Install one exact redirect decision in the map created by nft-setup.sh.
- *
- * The key contains the complete original IPv4 4-tuple, rather than merely the
- * remote endpoint: two simultaneous connections to the same game server may
- * receive different callback results and must never share policy. The element
- * expires shortly after this SYN. Once the NAT chain sees the SYN, conntrack
- * retains the translation for all later packets and no persistent map entry is
- * needed.
- *
- * /usr/bin/nft is invoked directly (never through a shell), and every token in
- * the command is produced by inet_ntop or an integer conversion. A failed map
- * update is a fail-open condition: the caller accepts the original SYN.
- */
-/*
- * Install one exact 4-tuple DNAT element. The only difference between families
- * is the map name and the textual address form, so the same code path serves
- * both rather than a parallel IPv6 implementation.
- */
-static int nft_arm_tcp_redirect(int family, const void *src, unsigned short sport_net,
-                                const void *dst, unsigned short dport_net,
-                                const void *new_dst, unsigned short new_dport_net)
+/* The NFQUEUE loop also services UDP. Avoid starting a process for each
+ * TCP SYN when the distribution provides the nftables development library.
+ * Only internally formatted numeric endpoint commands enter either API. */
+#ifdef EXL_LIBNFTABLES
+static int run_nft_batch(const char *command, size_t length)
 {
-    const char *map = (family == AF_INET6) ? "tcp_redirect_v6" : "tcp_redirect_v4";
-    char src_text[INET6_ADDRSTRLEN], dst_text[INET6_ADDRSTRLEN], new_text[INET6_ADDRSTRLEN];
-    if (!inet_ntop(family, src, src_text, sizeof(src_text)) ||
-        !inet_ntop(family, dst, dst_text, sizeof(dst_text)) ||
-        !inet_ntop(family, new_dst, new_text, sizeof(new_text)))
-        return -1;
-
-    char command[768];
-    int length = snprintf(command, sizeof(command),
-        "destroy element inet exitlag %s { %s . %u . %s . %u }\n"
-        "add element inet exitlag %s { "
-        "%s . %u . %s . %u timeout 10s : %s . %u }\n",
-        map, src_text, (unsigned)ntohs(sport_net), dst_text, (unsigned)ntohs(dport_net),
-        map, src_text, (unsigned)ntohs(sport_net), dst_text, (unsigned)ntohs(dport_net),
-        new_text, (unsigned)ntohs(new_dport_net));
-    if (length <= 0 || (size_t)length >= sizeof(command)) return -1;
-
+    if (strlen(command) != length) return -1;
+    struct nft_ctx *ctx = nft_ctx_new(NFT_CTX_DEFAULT);
+    if (!ctx) return -1;
+    /* Element reuse is expected. Buffer the diagnostic for the first
+     * create so normal reconnects do not print game endpoint addresses. */
+    nft_ctx_buffer_error(ctx);
+    int status = nft_run_cmd_from_buffer(ctx, command);
+    nft_ctx_free(ctx);
+    return status == 0 ? 0 : 1;
+}
+#else
+static int run_nft_batch(const char *command, size_t length)
+{
     int input[2];
     if (pipe(input) != 0) return -1;
     pid_t child = fork();
@@ -1692,14 +1734,18 @@ static int nft_arm_tcp_redirect(int family, const void *src, unsigned short spor
     if (child == 0) {
         if (dup2(input[0], STDIN_FILENO) < 0) _exit(126);
         close(input[0]); close(input[1]);
-        execl("/usr/bin/nft", "nft", "-f", "-", (char *)NULL);
+        /* Debian and Ubuntu ship nft under sbin. Arch ships it under bin.
+         * Never search a caller-controlled PATH in the privileged helper. */
+        execl("/usr/sbin/nft", "nft", "-f", "-", (char *)NULL);
+        if (errno == ENOENT || errno == ENOTDIR)
+            execl("/usr/bin/nft", "nft", "-f", "-", (char *)NULL);
         _exit(127);
     }
 
     close(input[0]);
     size_t written = 0;
-    while (written < (size_t)length) {
-        ssize_t n = write(input[1], command + written, (size_t)length - written);
+    while (written < length) {
+        ssize_t n = write(input[1], command + written, length - written);
         if (n < 0) {
             if (errno == EINTR) continue;
             break;
@@ -1713,7 +1759,44 @@ static int nft_arm_tcp_redirect(int family, const void *src, unsigned short spor
     while (waitpid(child, &status, 0) < 0) {
         if (errno != EINTR) return -1;
     }
-    return written == (size_t)length && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    if (written != length || !WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+#endif
+
+/* The full original TCP tuple keeps concurrent connections independent.
+ * The map entry only needs to survive the SYN. Conntrack retains the NAT
+ * translation for the connection after the ten-second map entry expires. */
+static int nft_arm_tcp_redirect(int family, const void *src, unsigned short sport_net,
+                                const void *dst, unsigned short dport_net,
+                                const void *new_dst, unsigned short new_dport_net)
+{
+    const char *map = (family == AF_INET6) ? "tcp_redirect_v6" : "tcp_redirect_v4";
+    char src_text[INET6_ADDRSTRLEN], dst_text[INET6_ADDRSTRLEN], new_text[INET6_ADDRSTRLEN];
+    if (!inet_ntop(family, src, src_text, sizeof(src_text)) ||
+        !inet_ntop(family, dst, dst_text, sizeof(dst_text)) ||
+        !inet_ntop(family, new_dst, new_text, sizeof(new_text)))
+        return -1;
+
+    /* Ubuntu 22.04's nft 1.0.2 does not implement "destroy element".
+     * Create new tuples in a single invocation. If a tuple was reused,
+     * replace just that entry in one atomic delete/create batch. */
+    char command[768];
+    int offset = snprintf(command, sizeof(command),
+        "delete element inet exitlag %s { %s . %u . %s . %u }\n",
+        map, src_text, (unsigned)ntohs(sport_net), dst_text, (unsigned)ntohs(dport_net));
+    if (offset <= 0 || (size_t)offset >= sizeof(command)) return -1;
+    size_t space = sizeof(command) - (size_t)offset;
+    int length = snprintf(command + offset, space,
+        "create element inet exitlag %s { "
+        "%s . %u . %s . %u timeout 10s : %s . %u }\n",
+        map, src_text, (unsigned)ntohs(sport_net), dst_text, (unsigned)ntohs(dport_net),
+        new_text, (unsigned)ntohs(new_dport_net));
+    if (length <= 0 || (size_t)length >= space) return -1;
+    int result = run_nft_batch(command + offset, (size_t)length);
+    if (result == 1)
+        result = run_nft_batch(command, (size_t)offset + (size_t)length);
+    return result == 0 ? 0 : -1;
 }
 
 static int parse_attrs(const struct nlattr *attr, void *data)
@@ -2249,10 +2332,14 @@ int main(int argc, char **argv)
             accept_shim();
             if (g_selftest && g_shim_fd >= 0) run_self_test(g_selftest);
         }
-        if (shim_index >= 0 && (pfds[shim_index].revents & (POLLIN | POLLHUP | POLLERR))) {
-            /* unsolicited data or EOF from the shim */
+        /* An NFQUEUE callback above can already have consumed the PONG or
+         * other message that woke poll(). The listener can also replace the
+         * peer. Acting on the old readiness drops a healthy connection. */
+        if (shim_index >= 0 && pfds[shim_index].fd == g_shim_fd &&
+            (pfds[shim_index].revents & (POLLIN | POLLHUP | POLLERR)) &&
+            poll(&pfds[shim_index], 1, 0) > 0) {
             struct exl_header head;
-            if (read_exact(g_shim_fd, &head, sizeof(head), 0) != 0) drop_shim("eof");
+            if (read_exact(g_shim_fd, &head, sizeof(head), 200) != 0) drop_shim("eof or incomplete header");
             else if (head.magic != EXL_MAGIC || head.length > EXL_MAX_PAYLOAD) drop_shim("bad framing");
             else {
                 static unsigned char tmp[EXL_MAX_PAYLOAD];

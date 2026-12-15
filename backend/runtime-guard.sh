@@ -11,6 +11,35 @@ runtime_identity_args() {
     fi
 }
 
+# Bash runs queued traps after a foreground command returns, before executing
+# the next line. Record a stop request while a helper PID or table ownership
+# is being acquired. The exit trap must see the result of the operation.
+runtime_guard_defer_stop() {
+    exitlag_pending_stop=0
+    trap 'exitlag_pending_stop=129' HUP
+    trap 'exitlag_pending_stop=130' INT
+    trap 'exitlag_pending_stop=143' TERM
+}
+
+runtime_guard_resume_stop() {
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if (( exitlag_pending_stop )); then exit "$exitlag_pending_stop"; fi
+}
+
+runtime_guard_install_table() {
+    runtime_guard_defer_stop
+    # Keep a process-group signal from aborting the installer after nft has
+    # committed. Only a successful, exclusive creation grants us ownership.
+    (
+        trap '' HUP INT TERM
+        exec "$1"
+    ) >/dev/null
+    table_installed=1
+    runtime_guard_resume_stop
+}
+
 runtime_guard_acquire() {
     local project_root="$1"
     exitlag_helper_path="$(readlink -f "$project_root/backend/exitlag-netd")"

@@ -21,6 +21,7 @@ import webbrowser
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'installers'))
 from bridge_setup.core import Setup, default_state, find_client
+from bridge_setup.client_compat import install_client_compat
 from bridge_setup.util import State, private_json, read_private
 
 
@@ -72,7 +73,7 @@ class Desktop:
             return False
 
     def install(self):
-        if self.busy or self.client:
+        if self.busy or self.client or self.helper:
             return
         selected = filedialog.askopenfilename(title='Official ExitLag Windows installer', filetypes=[('Windows executable', '*.exe')])
         if not selected:
@@ -139,11 +140,36 @@ class Desktop:
         except BlockingIOError:
             os.close(self.lock); self.lock = None
             self.message.set('ExitLag Bridge is already running.'); return
+        # An official client update can arrive after setup. Check the private
+        # Wine files before raising a routing authorization dialog or booting it.
+        try:
+            client = find_client(self.state / 'prefix')
+            if client is None:
+                raise ValueError('The official ExitLag executable is missing.')
+            payloads = ROOT / 'installers/payloads'
+            with Setup(self.state, payloads).lock():
+                profile = install_client_compat(self.state, client, payloads)
+            if profile == 'preserved':
+                raise ValueError('Unrecognized Wine components were preserved. Check the private runtime.')
+        except (OSError, ValueError, RuntimeError, TypeError) as error:
+            os.close(self.lock)
+            self.lock = None
+            self.message.set('Could not prepare the ExitLag client. ' + str(error))
+            return
         private_json(self.state / 'desktop-session.json', dict(pid=os.getpid(), start=starttime(os.getpid())))
         leasefd = os.open(self.state / 'desktop.lease', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(leasefd, 'w') as output: output.write('run\n')
         self.started = time.time()
-        self.helper = subprocess.Popen(['pkexec', '/usr/bin/python3', '-I', str(ROOT / 'installers/linux/run_root.py'), '--uid', str(os.getuid()), '--parent', str(os.getpid()), '--map', str(self.state / 'games.map'), '--lease', str(self.state / 'desktop.lease')], stdin=subprocess.DEVNULL)
+        try:
+            self.helper = subprocess.Popen([
+                'pkexec', '/usr/bin/python3', '-I', str(ROOT / 'installers/linux/run_root.py'),
+                '--uid', str(os.getuid()), '--parent', str(os.getpid()),
+                '--map', str(self.state / 'games.map'), '--lease', str(self.state / 'desktop.lease')
+            ], stdin=subprocess.DEVNULL)
+        except OSError as error:
+            self.stop_session()
+            self.message.set('Could not start routing authorization. ' + str(error))
+            return
         self.message.set('Authorize routing in the system dialog. ExitLag will open when the helper is ready.')
 
     def poll(self):
