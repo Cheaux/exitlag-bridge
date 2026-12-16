@@ -54,7 +54,7 @@ PLIST
 /usr/bin/codesign --force --sign - "$plugin"
 /usr/bin/xcrun swift "$here/make-icon.swift" "$here/build/BridgeIcon.iconset"
 /usr/bin/iconutil -c icns "$here/build/BridgeIcon.iconset" -o "$app/Contents/Resources/BridgeIcon.icns"
-for file in entry.py setup_worker.py auto_agent.py auto_common.py bridge.py wine_socket.py companion.py client_app.py client_entry.py client_icon.py window_driver.py games.auto.map; do
+for file in entry.py setup_worker.py auto_agent.py auto_common.py bridge.py wine_socket.py companion.py client_app.py client_entry.py client_icon.py window_driver.py forever_tcp.py games.auto.map; do
   /bin/cp "$source/$file" "$app/Contents/Resources/bridge/$file"
 done
 /bin/cp "$source/../installers/payloads/WowClassic.exe" "$app/Contents/Resources/bridge/build/WowClassic.exe"
@@ -75,7 +75,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>ExitLag Bridge</string>
 <key>CFBundleDisplayName</key><string>ExitLag Bridge</string>
 <key>CFBundleIconFile</key><string>BridgeIcon</string>
-<key>CFBundleVersion</key><string>40111</string>
+<key>CFBundleVersion</key><string>40115</string>
 <key>CFBundleShortVersionString</key><string>0.4.1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSMultipleInstancesProhibited</key><true/>
@@ -83,9 +83,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# Installed resources belong to root. A private checkout may have mode 600
+# sources and mode 700 directories. Normalize only this staged public app.
+/bin/chmod -R a+rX,go-w "$app"
 /usr/bin/codesign --force --sign - "$app"
 /usr/bin/ditto "$app" "$payload/Applications/ExitLag Bridge.app"
-for file in entry.py auto_service.py auto_common.py bridge.py wine_socket.py pf_plan.py games.auto.map; do
+for file in entry.py auto_service.py auto_common.py bridge.py wine_socket.py pf_plan.py wow_sockets.py games.auto.map; do
   /bin/cp "$source/$file" "$root/$file"
   /bin/chmod 644 "$root/$file"
 done

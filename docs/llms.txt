@@ -33,9 +33,10 @@ Use the linked compatibility record for precise results.
 
 WoW Classic Era gameplay was maintainer-verified on Arch Linux and observed working on
 Apple Silicon Mac. The maintainer played WoW Forever on both Linux and Apple Silicon Mac
-before ExitLag 5.24.2. Bridge 0.4.1 started ExitLag 5.25.0 in Arch and Ubuntu VMs.
-Live Linux game routing with 5.25.0 remains untested on physical hardware.
-On Mac, a WoW Forever TCP connection used a relay in-world while UDP stayed direct.
+before ExitLag 5.24.2. Bridge 0.4.1 passed startup and isolated TCP/UDP checks
+with ExitLag 5.25.0 in Arch and Ubuntu VMs. Live Linux game routing remains untested
+with this version. On Mac, the [optional TCP setting for Forever](https://github.com/Cheaux/exitlag-bridge/blob/main/macos/README.md#try-tcp-for-wow-forever)
+produced two in-world TCP relays before and after a reconnect. UDP stays direct.
 Earlier native Linux Minecraft Java sessions relayed traffic but disconnected.
 Dota 2 and Tibia have detection evidence only. Other games are untested.
 

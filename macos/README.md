@@ -7,8 +7,8 @@ Opening **ExitLag Bridge.app** opens the actual ExitLag dashboard. The bridge ru
 The official client runs inside a generated, private `ExitLag.app` wrapper, so
 macOS labels its Dock icon **ExitLag**. Reopening that app or choosing **Show
 ExitLag dashboard** in the bridge menu restores its minimized window through
-macOS. The verified 5.25.0 client starts its dashboard with Vulkan after two
-observed Qt crashes with software OpenGL. Earlier clients start with software
+macOS. The verified 5.25.0 client uses Vulkan with Qt's threaded render loop
+to reduce white flashes. Earlier clients start with software
 OpenGL to avoid a black window on Dock restore. Game graphics settings are unchanged.
 The wrapper's transparent red-and-white icon is extracted locally from the
 installed official client's dashboard assets. It has transparent padding to
@@ -35,10 +35,11 @@ This lets the official client restore its own saved session on a cold start;
 the bridge never reads or re-enters account credentials.
 If the official client records a crash during its first two minutes, the
 launcher retries up to twice. Each retry restarts Wine within the dedicated
-ExitLag prefix and keeps the saved session. The first retry switches renderers.
-The second returns to the initial renderer.
+ExitLag prefix and keeps the saved session. The first retry uses Vulkan with
+the basic render loop. The second returns to the initial settings.
 It checks only crash-file metadata and the dump signature. Normal quits do
-not restart the client. Failed startup attempts remain an explicit error.
+not restart the client. For a blank window with a running process, see
+[dashboard recovery](../docs/faq.md#why-is-the-mac-dashboard-flashing-white).
 
 The Mac shim also guards a send-completion crash observed while connecting
 to WoW Forever with ExitLag 5.23.3. The guard checks the relay DLL build, the faulting
@@ -95,21 +96,40 @@ UDP callback test does not enable game routing. Native process attribution uses
 exact executable paths. A game can have several connections even when only one
 appears in the ExitLag dashboard.
 
+### Try TCP for WoW Forever
+
+Quit WoW, then choose **Show routing status → Use TCP for next launch**
+in the bridge menu. Start Forever from Battle.net. This optional test adds
+`SET useTCP "1"` to Forever's `WTF/Config.wtf` for the standard installation.
+It keeps one private backup, leaves existing preferences alone and never
+edits the file while the game is open. **Undo** removes the pending line
+only if the file hasn't changed. WoW may remove the line during startup.
+
+In one Mac test, two TCP relays carried traffic in both directions after
+world entry. Both returned after reconnecting in the same game session.
+The default launch used one TCP relay and a direct UDP connection.
+
 ### Check WoW connections
 
-Run `python3 macos/doctor.py --wow` from the repository root while in the world.
-This read-only snapshot requires no administrator privileges. It reports counts
-without printing addresses, character names, or packet contents.
+Run `python3 macos/doctor.py --wow --watch --summary` from the checkout.
+It checks every two seconds and prints routing changes until Ctrl+C.
+Omit `--summary` for JSON with byte counts or `--watch` for one snapshot.
+The report omits addresses, process IDs and packet contents.
 
-* `tcp_3724_at_bridge` counts established game connections paired with the local
-  proxy. The proxy can still fall back to a direct connection. Check the ExitLag
-  Connections page for the actual relay and compare with WoW's latency tooltip.
-* `tcp_3724_without_bridge_pair` counts game connections without a matching local
-  proxy socket. Recheck after loading finishes to rule out a transient change.
-* `connected_udp` counts connected IPv4 sockets to public destinations. A zero
-  count does not rule out occasional packets from unconnected sockets.
-* `bridge_relays_all_games` comes from the running service and includes both
-  supported games. An unavailable or stale service reports `null`.
+* `tcp_3724_outside_unpaired` counts connections outside the two initial ranges
+  with no matching proxy socket. If `extra_tcp_servers` increases, reconnect to
+  the same server and check again. Learned rules only affect new connections.
+* `bridge_tcp_3724` shows active relays and direct fallbacks for each game
+  process. `bidirectional` counts relays with traffic both ways, including
+  `outside_bidirectional` for destinations outside the initial ranges.
+* `connected_udp_29503` counts connected UDP sockets on that port.
+  `udp_29503_other_host` counts those using a different IP from all active
+  TCP 3724 peers. Compare `udp_29503_bytes` and `tcp_3724_bytes` for activity.
+  Totals can reset on reconnect. UDP goes directly to the server.
+
+A `null` value means the measurement is unavailable or ambiguous. Older helpers
+lack per-game counters. Compare Home and World in WoW after each reconnect in
+the same zone. Socket counts alone cannot identify either latency reading.
 
 Build the [0.4.1 Mac package](../installers/README.md#macos) for ExitLag 5.25.0 on Apple Silicon. Validation was performed with macOS 27.2 and Wine 11.17 Staging. Other hardware, OS versions and long-duration sessions need testing. Full Mac reboot and sleep/wake recovery have not been exercised with the launcher.
 
@@ -128,13 +148,18 @@ Quitting and reopening either game automatically replaces its own socket compani
 
 ## Architecture and privilege boundary
 
-The official client runs in a dedicated Wine prefix. A separate ordinary-user socket companion is started only while the corresponding actual native game is present. Era and Forever use separate authenticated loopback services. Every new game flow loads the current private companion configuration, which supports game restarts without restarting the bridge.
+The official client runs in a dedicated Wine prefix. Era and Forever each
+start a separate socket companion while the native game is open. Updates
+recognize previously shipped companions even when only the build timestamp
+changed. Unrecognized executables are preserved. If the status menu reports
+a direct connection, check the route and reconnect once the companion is ready.
 
 Only the installed native routing service runs as root. Its code is root-owned, Python starts in isolated mode, and its API accepts only an enable/disable lease from the installation user. It cannot execute user-selected scripts or run Wine as root. The lease expires after six seconds if the launcher stops responding.
 
 The service starts with two Blizzard IPv4 ranges on TCP port 3724. While
-routing is active the current source build checks established connections
-every eight seconds. It learns up to 16 additional public IPv4 addresses
+routing is active, it checks established connections every eight seconds.
+After a new WoW connection reaches the proxy, it checks every two seconds
+for eight seconds. It learns up to 16 additional public IPv4 addresses
 from the installation user's exact WoW executables. Each learned address
 has its own /32 rule for TCP port 3724. The list stays in memory and entries
 expire after 30 minutes without a sighting. It is cleared when the bridge
@@ -177,7 +202,7 @@ The app build creates a signed-local app and installer in `macos/app/dist`. It d
 
 ```sh
 cd macos
-python3 -m unittest -v test_bridge.py test_pf_plan.py test_session_control.py test_wine_socket.py test_recover.py test_auto_launcher.py test_client_app.py test_window_driver.py test_client_compat.py test_doctor.py test_vm_tunnel.py
+python3 -m unittest -v test_bridge.py test_pf_plan.py test_session_control.py test_wine_socket.py test_recover.py test_auto_launcher.py test_client_app.py test_window_driver.py test_client_compat.py test_doctor.py test_forever_tcp.py test_vm_tunnel.py
 ```
 
 The local checks cover real loopback data transfer, the shim protocol, source-tuple preservation, authentication, private configuration checks, both game identities, companion restart handling, fallback, PF scope, recovery, the generated client app, and atomic window-driver upgrades. They do not replace live game testing.

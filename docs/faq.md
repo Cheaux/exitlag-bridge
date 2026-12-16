@@ -7,9 +7,9 @@ or read the [full installation guide](../installers/README.md).
 
 ## Does ExitLag work on Linux?
 
-Bridge 0.4.1 started ExitLag 5.25.0 in Arch Linux and Ubuntu VMs. Live game
-routing still needs testing with this version on a Linux PC. Earlier versions
-supported WoW Classic Era on Arch and WoW Forever on Linux.
+Bridge 0.4.1 passed startup and isolated TCP/UDP checks with ExitLag 5.25.0
+in Arch Linux and Ubuntu VMs. Live Linux game routing remains untested with
+this version.
 See the [Linux guide](linux.md) and [test results](compatibility.md).
 
 ## Which version should I use for “Wrong DLL present”?
@@ -24,42 +24,33 @@ include your distribution, bridge version and exact ExitLag version in
 
 The experimental Mac installer targets Apple Silicon and macOS 15+. Actual live
 testing used Apple Silicon and macOS 27.2. WoW Classic Era world gameplay works.
-In WoW Forever, ExitLag 5.25.0 kept an IPv4 TCP relay active after entering
-the world. The game also opened a separate UDP connection outside the bridge.
+In WoW Forever, the optional TCP setting produced two in-world relays with
+ExitLag 5.25.0, including after a reconnect. UDP stays direct.
 The Mac adapter supports selected WoW IPv4 TCP connections only.
 No Intel Mac binary is provided. The Mac installers are unsigned and not notarized.
 
 ## Why is the Mac dashboard flashing white?
 
-The dashboard can stop drawing while its Wine process is still running.
-The launcher's crash recovery waits for a crash report and a process exit,
-so it may leave that window open. In one 5.25.0 session a clean restart
-restored the window with the same graphics settings. The trigger
-remains unknown.
+The updated launcher uses threaded Vulkan for the verified 5.25.0 dashboard.
+Loading apps can pause at 80% for a while. If the window stays white or
+route analysis stalls, finish any sign-in check and close WoW. With routing
+inactive, choose **Restart unresponsive dashboard** in the bridge menu.
+This restarts the private Wine session and keeps your settings.
 
-If the app stays blank, check **Show routing status** in the bridge menu.
-When no game is connected, choose
-**Quit ExitLag Bridge** from the menu bar, wait for the bridge and the
-dashboard to close, then reopen **ExitLag Bridge**. Wait for the dashboard
-and apply your game route before reconnecting. Keep the Wine folder and
-your saved settings in place.
+If the menu option is unavailable, quit the bridge after closing the game and
+reopen it from Applications.
 
 ## Why can Home and World latency differ on Mac?
 
-Check the protocol and number of active connections in ExitLag. One TCP
-entry reports latency for that connection. In a Forever session with a
-separate UDP stream, Home tracked the relayed TCP latency closely while
-World was slower. The UDP route count in the dashboard sets a preference
-for UDP traffic that reaches the client. It cannot enable UDP interception
-in the Mac helper. Enabling IPv6 in WoW also requires an IPv6 internet route
-to reach a server over IPv6.
+Forever can use two different servers. ExitLag may display only one row
+even when the bridge relays two TCP connections. A separate UDP connection
+goes directly to the server regardless of the dashboard's UDP route count.
 
-Run `python3 macos/doctor.py --wow` in the repository while in the world.
-It counts established TCP/3724 sockets, matching local proxy connections
-and connected IPv4 UDP sockets. It cannot identify which socket supplies a
-latency reading. The current source build remembers extra WoW TCP servers
-for reconnects. It cannot migrate a connection that is already open.
-Compare Home and World after reconnecting and after changing zones.
+For Forever, [try TCP for the next launch](../macos/README.md#try-tcp-for-wow-forever)
+with the game closed. Run `python3 macos/doctor.py --wow --watch --summary`
+to see TCP relays and direct UDP connections. Compare Home and World in
+the same zone after reconnecting. The watcher cannot tell which connection
+supplies each reading.
 
 ## Is ExitLag Bridge free? Do I still need an ExitLag subscription?
 

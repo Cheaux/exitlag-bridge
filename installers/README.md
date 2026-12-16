@@ -52,6 +52,9 @@ unnotarized. The app uses an ad hoc signature. Keep system protections enabled.
 4. Choose the game and apply its route in the official dashboard, then launch
    the game. Use **Show routing status** in the menu bar to check the connection.
 
+For WoW Forever, you can [request TCP for one launch](../macos/README.md#try-tcp-for-wow-forever)
+before opening the game. The Mac helper leaves UDP traffic direct.
+
 To remove the Mac app and administrator helper, quit the bridge and run
 **ExitLag Bridge Uninstall.pkg** from the same build. It preserves the private
 Wine prefix. See [Mac compatibility and diagnostics](../macos/README.md).

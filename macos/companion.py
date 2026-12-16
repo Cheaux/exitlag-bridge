@@ -1,17 +1,77 @@
-"""User-owned Wine socket companion tied to a real native Classic Era process."""
+"""User-owned Wine socket companion tied to a native WoW process."""
 import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 import threading
 import time
 from bridge import NativeIdentity, write_token
+
+
+# Exact hashes from earlier builds. Never replace an executable based on
+# its name, path, size or PE header alone.
+PREVIOUS_COMPANIONS = {
+    '59e8da771a72f906c2b527c867d8371969bc68d1cc34f2e3702dbe86aa2e7f86',
+    'a4f8428e5c067262ff9c195a069501f2d5eb5846346baf82c6c370e2f9ed27e8',
+    '1355d6034330cfa446d6981910558d3dd827b914aa93aaf19c1ad9915a17e12e',
+    'b1c9c044983ca492985c1cf9a275047830b91cc8b60b040c07832f7f13765bb4',
+}
+# SHA-256 after zeroing only the four-byte COFF TimeDateStamp, for the
+# two verified companion variants built with different timestamps.
+PREVIOUS_IMAGES = {
+    '3934acdfacf96b51670ad669fe5339db8506edbc895e518fe181fb9aeb3e4d8b',
+    'e32c7e56858fac1ddaa957219e3cd4ba20b3631cca873fc6dc5e6ee7fe1082af',
+}
+
+
+def image_digest(data):
+    """Compare all bytes except a valid x64 PE's COFF build timestamp."""
+    pe = int.from_bytes(data[60:64], 'little')
+    if (data[:2] != b'MZ' or pe < 64 or pe + 24 > len(data)
+            or data[pe:pe + 6] != b'PE\0\0\x64\x86'):
+        raise ValueError('Unexpected Wine companion image')
+    return hashlib.sha256(data[:pe + 8] + bytes(4) + data[pe + 12:]).hexdigest()
+
+
+def install_companion(prefix, destination, binary):
+    """Upgrade a known bridge file atomically in the private prefix."""
+    from bridge_setup.component_io import atomic_file, read_file
+    if os.geteuid() == 0:
+        raise ValueError('Never install a game companion as root')
+    parts = destination.relative_to(prefix).parts
+    if (len(parts) < 2 or parts[0] != 'drive_c' or '..' in parts
+            or parts[-1].lower() not in ('wowclassic.exe', 'wow.exe')):
+        raise ValueError('Unexpected companion destination')
+    replacement = read_file(binary, asset=True)
+    packaged = image_digest(replacement)
+    manifest = binary.parents[1] / 'payloads/manifest.json'
+    if manifest.is_file() or manifest.is_symlink():
+        record = json.loads(read_file(manifest, asset=True, limit=16384))
+        if (not isinstance(record, dict) or not isinstance(record.get('files'), dict)
+                or record['files'].get('WowClassic.exe') != hashlib.sha256(replacement).hexdigest()):
+            raise ValueError('Packaged companion failed verification')
+    directory = prefix
+    for part in ('', *parts[:-1]):
+        directory /= part
+        if part:
+            directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError('Unexpected Wine companion directory')
+    if destination.exists() or destination.is_symlink():
+        current = read_file(destination)
+        if current == replacement:
+            return
+        if (hashlib.sha256(current).hexdigest() not in PREVIOUS_COMPANIONS
+                and image_digest(current) not in PREVIOUS_IMAGES | {packaged}):
+            raise ValueError('Refusing to replace an unrelated executable in the dedicated Wine prefix')
+    atomic_file(destination, replacement, 0o700)
 
 
 class Companion:
@@ -35,7 +95,7 @@ class Companion:
         self.native_pid = next((pid for pid in list(pids)[:max(0, count)]
                                 if pid > 0 and self.resolver.path(pid) == self.native), None)
         if not self.native_pid:
-            raise ValueError("Open WoW Classic Era first; reconnect after the routing session starts")
+            raise ValueError("Open WoW first and reconnect after the routing session starts")
         self.state = Path.home() / "Library/Application Support/ExitLag Mac Bridge"
         self.prefix = self.state / "prefix"
         self.wine = self.state / "runtime/bin/wine"
@@ -64,17 +124,7 @@ class Companion:
         if parts[0].lower() != "c:" or any(part in ("", ".", "..") for part in parts[1:]):
             raise ValueError("Expected an explicit companion path on C:")
         destination = self.prefix / "drive_c" / Path(*parts[1:])
-        if destination.exists():
-            digest = hashlib.sha256(destination.read_bytes()).hexdigest()
-            accepted = {hashlib.sha256(binary.read_bytes()).hexdigest(),
-                        '59e8da771a72f906c2b527c867d8371969bc68d1cc34f2e3702dbe86aa2e7f86',
-                        'a4f8428e5c067262ff9c195a069501f2d5eb5846346baf82c6c370e2f9ed27e8',
-                        '1355d6034330cfa446d6981910558d3dd827b914aa93aaf19c1ad9915a17e12e',
-                        'b1c9c044983ca492985c1cf9a275047830b91cc8b60b040c07832f7f13765bb4'}
-            if digest not in accepted:
-                raise ValueError("Refusing to replace an unrelated executable in the dedicated Wine prefix")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(binary, destination)
+        install_companion(self.prefix, destination, binary)
         sessions = self.state / "sessions"
         sessions.mkdir(mode=0o700, exist_ok=True)
         self.folder = Path(tempfile.mkdtemp(prefix="wow-", dir=sessions))

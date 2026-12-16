@@ -19,6 +19,7 @@ from companion import Companion
 STATE = Path.home() / 'Library/Application Support/ExitLag Mac Bridge'
 HERE = Path(__file__).resolve().parent
 STOPPING = False
+RESTART_REQUESTED = False
 
 
 def publish_status(value):
@@ -157,6 +158,14 @@ def stop_clients(executable):
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
 
 
+def wait_for_client_runtime(log):
+    """Do not boot the next dashboard on a Wine session still shutting down."""
+    environment = os.environ.copy()
+    environment.update(WINEPREFIX=str(STATE / 'prefix'), WINEDEBUG='-all')
+    subprocess.run([str(STATE / 'runtime/bin/wineserver'), '-w'], env=environment,
+                   stdin=subprocess.DEVNULL, stdout=log, stderr=log, check=True, timeout=15)
+
+
 def reset_client_runtime(log):
     # A crash can leave Wine services wedged even though the client PID exited.
     # The dedicated prefix contains only ExitLag and its bridge companions.
@@ -166,8 +175,7 @@ def reset_client_runtime(log):
     subprocess.run([wineserver, '-k'], env=environment, stdin=subprocess.DEVNULL,
                    stdout=log, stderr=log, timeout=10)
     # There may be no server left to signal. Always confirm it has exited.
-    subprocess.run([wineserver, '-w'], env=environment, stdin=subprocess.DEVNULL,
-                   stdout=log, stderr=log, check=True, timeout=15)
+    wait_for_client_runtime(log)
 
 
 def start_client(executable, log, *, alternate_renderer=False):
@@ -179,10 +187,10 @@ def start_client(executable, log, *, alternate_renderer=False):
         profile = install_client_compat(STATE, executable, HERE / 'payloads')
         if profile == 'preserved':
             print('Client compatibility skipped because the private components were modified', flush=True)
-    # The 5.25.0 dashboard crashed during a Qt animation on software OpenGL.
-    # Other clients retain software rendering first for reliable Dock restore.
+    # On 5.25.0 both OpenGL modes crashed during startup. Keep retries on
+    # Vulkan and switch only the Qt render loop. Older clients keep their
+    # software OpenGL default for Dock restore.
     matched = profile in ('installed', 'current')
-    use_vulkan = matched != alternate_renderer
     try:
         result = install_window_driver(STATE, HERE / 'window-driver')
         if result == 'preserved':
@@ -206,7 +214,9 @@ def start_client(executable, log, *, alternate_renderer=False):
                    env=environment, cwd=STATE, stdin=subprocess.DEVNULL,
                    stdout=log, stderr=log, check=True, timeout=45)
     arguments = ['/usr/bin/open', '-n', '-a', str(app), '--args', '--bridge-launch']
-    if use_vulkan:
+    if matched and not alternate_renderer:
+        arguments.append('--vulkan-threaded')
+    elif alternate_renderer:
         arguments.append('--vulkan')
     return subprocess.Popen(arguments, cwd=STATE, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=log, start_new_session=True)
@@ -249,12 +259,48 @@ def legacy_active():
         return False
 
 
+def request_restart(signum, frame):
+    global RESTART_REQUESTED
+    RESTART_REQUESTED = True
+
+
+def can_restart_dashboard(service, pids, found, companions):
+    # A disconnected shim is also normal while signing in. Only restart on a
+    # deliberate menu request, never just because the client is taking time.
+    return (service.get('stage') == 'waiting_client' and service.get('requested') is True
+            and service.get('routing') is False and service.get('shim_connected') is False
+            and service.get('relay_active') == 0 and len(pids) == 1
+            and not found and not companions)
+
+
+def routing_status(service, games, companions, received):
+    """A connected ExitLag dashboard alone does not prove game routing."""
+    stage, message = service['stage'], service['message']
+    if stage != 'ready':
+        return stage, message
+    if games.keys() - companions.keys():
+        return 'companion_pending', 'WoW companion unavailable. Retrying…'
+    flows = service.get('tcp_3724_by_pid')
+    if isinstance(flows, dict):
+        for pid in games.values():
+            counts = flows.get(str(pid))
+            if isinstance(counts, dict) and type(counts.get('direct')) is int and counts['direct'] > 0:
+                return 'direct', 'A WoW TCP connection is direct. Check the route and reconnect.'
+    if service.get('relay_active'):
+        message = ('WoW TCP traffic is flowing through ExitLag' if received
+                   else 'Waiting for the game server to respond through ExitLag')
+    elif companions:
+        message = 'Ready · reconnect your character to route a new connection'
+    return stage, message
+
+
 def stop(signum, frame):
     global STOPPING
     STOPPING = True
 
 
 def main():
+    global RESTART_REQUESTED
     parser = argparse.ArgumentParser()
     parser.add_argument('--parent', type=int, required=True)
     args = parser.parse_args()
@@ -271,6 +317,7 @@ def main():
         raise SystemExit('ExitLag launcher is already running')
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, stop)
+    signal.signal(signal.SIGUSR1, request_restart)
     runtime = runtime_for(os.getuid())
     identities = load_identities(HERE / 'games.auto.map')
     resolver = NativeIdentity(identities)
@@ -289,11 +336,13 @@ def main():
     lease = Lease(args.parent)
     try:
         while not STOPPING and alive(args.parent):
+            restart, RESTART_REQUESTED = RESTART_REQUESTED, False
             service = None
             client_pid = None
+            restart_available = False
             try:
                 service, _ = read_private(runtime / 'status.json', os.getuid())
-                if time.time() - service['updated_at'] > 3:
+                if not 0 <= time.time() - service['updated_at'] < 3:
                     service = None
             except (OSError, ValueError, KeyError):
                 pass
@@ -308,6 +357,9 @@ def main():
                     # The previous command launcher used another token path.
                     # Restart only this prefix's exact official client once.
                     stop_clients(executable)
+                    wait_for_client_runtime(log)
+                    if STOPPING or not alive(args.parent):
+                        break
                     client = start_client(executable, log)
                     startup.launched()
                     lease.enabled = True
@@ -337,6 +389,19 @@ def main():
                     publish_status(dict(stage=stage, message=message, updated_at=time.time()))
                     break
                 found = native_pids(resolver)
+                restart_available = can_restart_dashboard(
+                    service, pids, identities.keys() & found.keys(), companions)
+                if restart and restart_available and not STOPPING:
+                    publish_status(dict(stage='starting', message='Restarting the ExitLag dashboard',
+                                        updated_at=time.time()))
+                    stop_clients(executable)
+                    wait_for_client_runtime(log)
+                    if STOPPING or not alive(args.parent):
+                        break
+                    startup = ClientStartup(STATE)
+                    client = start_client(executable, log)
+                    startup.launched()
+                    continue
                 for native in identities:
                     name = 'forever' if '/_forever_/' in native else 'era'
                     config_path = STATE / f'auto-companion-{name}.json'
@@ -357,15 +422,13 @@ def main():
                             if candidate:
                                 candidate.close()
                             failures[native] = time.monotonic() + 4
-                stage, message = service['stage'], service['message']
-                if service.get('relay_active'):
-                    message = ('WoW TCP traffic is flowing through ExitLag' if received
-                               else 'Waiting for the game server to respond through ExitLag')
-                elif service.get('stage') == 'ready' and companions:
-                    message = 'Ready · reconnect your character to route a new connection'
+                games = {path: found[path] for path in identities if path in found}
+                stage, message = routing_status(service, games, companions, received)
             value = dict(stage=stage, message=message, updated_at=time.time(), client_pid=client_pid, games=[
                 'Forever' if '/_forever_/' in native else 'Classic Era' for native in companions],
                 routing=bool(service and service.get('routing')), relay_active=(service or {}).get('relay_active', 0),
+                restart_agent_pid=os.getpid() if restart_available else None,
+                extra_tcp_servers=(service or {}).get('extra_tcp_servers'),
                 bytes_received=received)
             publish_status(value)
             time.sleep(.5)

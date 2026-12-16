@@ -42,8 +42,11 @@ class ClientApplication(unittest.TestCase):
             state, exe = self.fixture(folder)
             app = client_app.prepare_client_app(state, exe, '/Applications/ExitLag Bridge.app')
             entry = app / 'Contents/MacOS/ExitLag'
-            for flags, backend in (([], 'opengl'), (['--vulkan'], 'vulkan')):
-                with self.subTest(backend=backend), \
+            for flags, backend, loop in (([], 'opengl', 'basic'), (['--vulkan'], 'vulkan', 'basic'),
+                                         (['--vulkan-threaded'], 'vulkan', 'threaded')):
+                with self.subTest(flags=flags), \
+                        mock.patch.dict(os.environ, QT_QUICK_BACKEND='software', QT_OPENGL='desktop',
+                                        QSG_RENDER_LOOP='inherited', QSG_RHI_BACKEND='d3d11'), \
                         mock.patch.object(client_entry, '__file__', str(entry)), \
                         mock.patch.object(sys, 'argv', [str(entry), '--bridge-launch', *flags]), \
                         mock.patch.object(os, 'chdir'), mock.patch.object(os, 'dup2'), \
@@ -54,6 +57,8 @@ class ClientApplication(unittest.TestCase):
                 self.assertEqual(arguments, ['wine', str(exe.resolve())])
                 self.assertEqual(environment['WINEPREFIX'], str(state.resolve() / 'prefix'))
                 self.assertEqual(environment['QSG_RHI_BACKEND'], backend)
+                self.assertEqual(environment['QSG_RENDER_LOOP'], loop)
+                self.assertNotIn('QT_QUICK_BACKEND', environment)
                 self.assertEqual(environment.get('QT_OPENGL'), 'software' if backend == 'opengl' else None)
                 self.assertEqual(environment['EXITLAG_MACOS_SAFE_QT_TIMERS'], '1')
 

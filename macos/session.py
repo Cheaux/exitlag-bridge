@@ -110,6 +110,7 @@ def main():
     companion=None
     try:
         if args.wine_sockets:
+            sys.path.insert(0, str(here.parent / 'installers'))
             from bridge import load_identities
             from companion import Companion
             companion=Companion(load_identities(args.identity_map))

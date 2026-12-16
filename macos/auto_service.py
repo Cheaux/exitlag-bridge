@@ -2,7 +2,6 @@
 """WoW TCP launchd service. No user commands, paths or executable code accepted."""
 import argparse
 import ipaddress
-import json
 import os
 import pwd
 from pathlib import Path
@@ -16,11 +15,10 @@ from auto_common import publish, read_private, runtime_for, valid_request
 from bridge import Bridge, load_identities, write_token
 from pf_plan import make_rules
 from wine_socket import ReloadingWineSocketAdapter
+from wow_sockets import TARGETS, outside_ranges, public_peer
 
 UID = os.getuid()
 USER_HOME = Path.home()
-TARGETS = ['64.224.24.0/21:3724', '24.105.0.0/18:3724']
-BASE_NETWORKS = tuple(ipaddress.IPv4Network(t.split(':')[0]) for t in TARGETS)
 ANCHOR = f'com.apple/cheaux.exitlag.auto.{UID}'
 HERE = Path(__file__).resolve().parent
 RUNTIME = runtime_for(UID)
@@ -78,6 +76,26 @@ def active_relay_metrics(snapshot):
                 active_bytes_received=sum(f['bytes_received'] for f in flows))
 
 
+def game_tcp_metrics(snapshot):
+    """Only counts leave the helper, keyed by the attributed native process."""
+    games = {}
+    for flow in snapshot.get('flows', ()):
+        if not (flow.get('active') and flow.get('pid') and 'relay' in flow
+                and flow.get('original', '').endswith(':3724')):
+            continue
+        counts = games.setdefault(str(flow['pid']), dict(relays=0, bidirectional=0,
+                                                        outside_bidirectional=0, direct=0))
+        if flow['relay']:
+            counts['relays'] += 1
+            if flow['bytes_sent'] and flow['bytes_received']:
+                counts['bidirectional'] += 1
+                if outside_ranges(ipaddress.IPv4Address(flow['original'].split(':')[0])):
+                    counts['outside_bidirectional'] += 1
+        else:
+            counts['direct'] += 1
+    return games
+
+
 def extra_game_servers(resolver, uid):
     """Only learn public IPv4 TCP/3724 peers from the game user's live WoW processes."""
     listing = subprocess.check_output(['/bin/ps', '-U', str(uid), '-o', 'pid='],
@@ -102,17 +120,10 @@ def extra_game_servers(resolver, uid):
         elif line.startswith('u'):
             owned = line == 'u' + str(uid)
         elif owned and pid in games and line.startswith('n'):
-            peer = re.fullmatch(r'n[0-9.]+:[0-9]+->([0-9.]+):3724', line)
-            if not peer:
-                continue
-            try:
-                ip = ipaddress.IPv4Address(peer[1])
-            except ipaddress.AddressValueError:
-                continue
-            if (ip.is_global and not ip.is_multicast and not ip.is_reserved
-                    and not any(ip in network for network in BASE_NETWORKS)
+            peer = public_peer(line)
+            if (peer and peer[2] == 3724 and outside_ranges(peer[1])
                     and resolver.path(pid) == games[pid]):
-                found.add(str(ip))
+                found.add(str(peer[1]))
     return found
 
 
@@ -121,10 +132,22 @@ class GameServers:
     def __init__(self):
         self.last_seen = {}
         self.next_scan = 0
+        self.attributed = 0
+        self.fast_until = 0
+        self.retry_at = 0
+
+    def due(self, now, attributed):
+        # A realm change may open a second, short-lived TCP connection just
+        # after the first one. Briefly sample faster without scanning per flow.
+        if attributed != self.attributed:
+            self.attributed = attributed
+            self.fast_until = now + 8
+            self.next_scan = min(self.next_scan, now + 2)
+        return now >= max(self.next_scan, self.retry_at)
 
     def targets(self, resolver, uid, now):
         if now >= self.next_scan:
-            self.next_scan = now + 8
+            self.next_scan = now + (2 if now < self.fast_until else 8)
             try:
                 current = extra_game_servers(resolver, uid)
             except (OSError, ValueError, subprocess.SubprocessError):
@@ -161,9 +184,9 @@ class Session:
             self.close()
             raise
 
-    def enable(self):
+    def enable(self, attributed=0):
         now = time.monotonic()
-        if self.active and now < self.servers.next_scan:
+        if self.active and not self.servers.due(now, attributed):
             return
         targets = self.servers.targets(self.bridge.identities, UID, now)
         if self.active:
@@ -173,7 +196,7 @@ class Session:
                 try:
                     self.load_targets(targets)
                 except (OSError, ValueError, subprocess.SubprocessError):
-                    self.servers.next_scan = time.monotonic() + 30
+                    self.servers.retry_at = time.monotonic() + 30
                     print('Could not refresh WoW destinations. Keeping active rules.', flush=True)
             return
         previous = command('/sbin/pfctl', '-s', 'info')
@@ -268,7 +291,7 @@ def main():
                     if session.bridge:
                         snapshot = session.bridge.snapshot()
                         if snapshot['shim_connected']:
-                            session.enable()
+                            session.enable(snapshot['attributed'])
                             stage, message = 'ready', 'Ready for WoW Classic Era or Forever'
                         else:
                             session.disable()
@@ -285,6 +308,7 @@ def main():
             value = dict(version=1, epoch=epoch, pid=os.getpid(), stage=stage, message=message,
                          routing=session.active, requested=requested, updated_at=time.time(),
                          extra_tcp_servers=max(0, len(session.installed_targets or ()) - len(TARGETS)),
+                         tcp_3724_by_pid=game_tcp_metrics(snapshot),
                          **active_relay_metrics(snapshot),
                          bytes_sent=snapshot.get('relay_bytes_sent', 0), bytes_received=snapshot.get('relay_bytes_received', 0),
                          errors=snapshot.get('errors', 0), adapter_errors=snapshot.get('adapter_errors', 0),

@@ -1,6 +1,7 @@
 """Automatic launcher boundaries and actual loopback companion reloading."""
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,10 +17,92 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installers'))
 import auto_common as c
 import auto_agent as agent
 import auto_service as service
+import companion
 import test_bridge
 from test_wine_socket import AdapterServer
 from wine_socket import ReloadingWineSocketAdapter
 from bridge import load_identities
+
+
+class CompanionUpgrade(unittest.TestCase):
+    @staticmethod
+    def image(timestamp=123, payload=b'bridge fixture'):
+        header = bytearray(160)
+        header[:2] = b'MZ'
+        header[60:64] = (120).to_bytes(4, 'little')
+        header[120:126] = b'PE\0\0\x64\x86'
+        header[128:132] = timestamp.to_bytes(4, 'little')
+        return bytes(header) + payload
+
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        base = Path(root.name)
+        self.prefix = base / 'prefix'
+        self.target = self.prefix / 'drive_c/Game/Wow.exe'
+        self.target.parent.mkdir(parents=True)
+        self.binary = base / 'build/WowClassic.exe'
+        self.binary.parent.mkdir()
+        self.binary.write_bytes(self.image())
+        self.manifest = base / 'payloads/manifest.json'
+        self.manifest.parent.mkdir()
+        digest = hashlib.sha256(self.image()).hexdigest()
+        self.manifest.write_text(json.dumps(dict(files={'WowClassic.exe': digest})))
+
+    def install(self):
+        companion.install_companion(self.prefix, self.target, self.binary)
+
+    def test_timestamp_only_rebuild_is_accepted_and_reopen_does_not_rewrite(self):
+        self.target.write_bytes(self.image(timestamp=0x98765432))
+        self.install()
+        self.assertEqual(self.target.read_bytes(), self.image())
+        with mock.patch('bridge_setup.component_io.atomic_file') as replace:
+            self.install()
+        replace.assert_not_called()
+
+    def test_unknown_executable_or_corrupt_package_is_preserved(self):
+        for current in (b'', b'MZ', self.image(payload=b'bridge fixturE'),
+                        self.image() + b'changed', self.image().replace(b'PE', b'XX')):
+            self.target.write_bytes(current)
+            with self.assertRaises(ValueError):
+                self.install()
+            self.assertEqual(self.target.read_bytes(), current)
+        self.target.write_bytes(self.image())
+        self.binary.write_bytes(self.image(timestamp=321))
+        with self.assertRaises(ValueError):
+            self.install()
+        self.assertEqual(self.target.read_bytes(), self.image())
+
+    def test_first_install_and_known_predecessor(self):
+        self.install()
+        self.assertEqual(self.target.read_bytes(), self.image())
+        previous = self.image(payload=b'previous version')
+        self.target.write_bytes(previous)
+        with mock.patch.object(companion, 'PREVIOUS_IMAGES', {companion.image_digest(previous)}):
+            self.install()
+        self.assertEqual(self.target.read_bytes(), self.image())
+
+    def test_failed_upgrade_and_links_do_not_touch_other_files(self):
+        old = self.image(timestamp=4444)
+        self.target.write_bytes(old)
+        with mock.patch('os.replace', side_effect=OSError), self.assertRaises(OSError):
+            self.install()
+        self.assertEqual(self.target.read_bytes(), old)
+        outside = self.target.rename(self.prefix / 'other')
+        self.target.symlink_to(outside)
+        with self.assertRaises((OSError, ValueError)):
+            self.install()
+        self.target.unlink()
+        os.link(outside, self.target)
+        with self.assertRaises(ValueError):
+            self.install()
+        self.target.unlink()
+        self.target.parent.rmdir()
+        self.target.parent.symlink_to(self.prefix)
+        with self.assertRaises(ValueError):
+            self.install()
+        self.assertEqual(outside.read_bytes(), old)
+        self.assertFalse((self.prefix / 'Wow.exe').exists())
 
 
 class GameServers(unittest.TestCase):
@@ -62,6 +145,56 @@ class GameServers(unittest.TestCase):
             self.assertEqual(entries.targets(None, 501, 10), first)
             self.assertEqual(entries.targets(None, 501, 1800), service.TARGETS)
 
+    def test_discovery_accelerates_after_attribution_then_returns_to_idle(self):
+        entries = service.GameServers()
+        with mock.patch.object(service, 'extra_game_servers',
+                               side_effect=[set(), {'8.8.8.8'}, set(), set(), set()]) as scan:
+            entries.targets(None, 501, 0)
+            self.assertFalse(entries.due(1, 1))
+            self.assertFalse(entries.due(2, 2))
+            for now in (3, 5, 7, 9):
+                self.assertTrue(entries.due(now, 2))
+                self.assertIn('8.8.8.8/32:3724', entries.targets(None, 501, now))
+                self.assertFalse(entries.due(now + .25, 2))
+            self.assertEqual(scan.call_count, 5)
+            self.assertTrue(entries.due(11, 2))
+            scan.side_effect = None
+            scan.return_value = set()
+            entries.targets(None, 501, 11)
+            self.assertFalse(entries.due(18, 2))
+            self.assertTrue(entries.due(19, 2))
+
+    def test_refresh_failure_preserves_rules_and_backoff_even_on_new_flows(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(service, 'RUNTIME', Path(folder)), \
+                mock.patch.object(service, 'extra_game_servers', return_value={'8.8.8.8'}), \
+                mock.patch.object(service, 'command', side_effect=[OSError(), None]) as command, \
+                mock.patch.object(service.time, 'monotonic', side_effect=[1, 1, 2, 30, 31]):
+            session = service.Session()
+            session.bridge = mock.Mock()
+            session.active = True
+            session.installed_targets = service.TARGETS
+            session.enable()
+            session.enable(1)
+            session.enable(2)
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(session.installed_targets, service.TARGETS)
+            session.enable(2)
+            self.assertEqual(command.call_count, 2)
+            self.assertIn('8.8.8.8/32:3724', session.installed_targets)
+
+    def test_live_tcp_counts_separate_sessions_exclude_pending_closed_and_unknown(self):
+        flow = dict(active=True, pid=42, original='8.8.8.8:3724', relay=True,
+                    bytes_sent=10, bytes_received=12)
+        snapshot = dict(flows=[flow, dict(flow, original='24.105.52.5:3724'),
+                               dict(flow, pid=43, bytes_sent=0), dict(flow, pid=43, relay=False),
+                               dict(flow, bytes_received=0), dict(flow, active=False),
+                               dict(flow, pid=0), dict(flow, original='8.8.8.8:443'),
+                               dict(pid=42, active=True, original='8.8.8.8:3724')])
+        self.assertEqual(service.game_tcp_metrics(snapshot), {
+            '42': dict(relays=3, bidirectional=2, outside_bidirectional=1, direct=0),
+            '43': dict(relays=1, bidirectional=0, outside_bidirectional=0, direct=1)})
+
     def test_refresh_changes_only_the_owned_anchor_on_a_new_destination(self):
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.object(service, 'RUNTIME', Path(folder)), \
@@ -85,6 +218,20 @@ class GameServers(unittest.TestCase):
 
 
 class Records(unittest.TestCase):
+    def test_direct_fallback_and_missing_companion_are_not_ready(self):
+        games = {'Forever': 47}
+        active = {'Forever': object()}
+        status = dict(stage='ready', message='Ready', relay_active=0, adapter_errors=2)
+        self.assertEqual(agent.routing_status(status, games, {}, 0)[0], 'companion_pending')
+        status.update(tcp_3724_by_pid={'47': {'direct': 1}})
+        self.assertEqual(agent.routing_status(status, games, active, 0)[0], 'direct')
+        status.update(relay_active=1)
+        self.assertEqual(agent.routing_status(status, games, active, 600)[0], 'direct')
+        status.update(tcp_3724_by_pid={'48': {'direct': 1}, '47': {'direct': 0}})
+        self.assertEqual(agent.routing_status(status, games, active, 600)[0], 'ready')
+        status.update(stage='waiting_client', message='Waiting')
+        self.assertEqual(agent.routing_status(status, games, {}, 0), ('waiting_client', 'Waiting'))
+
     def test_live_bytes_exclude_closed_and_direct_flows(self):
         snapshot = dict(relay_bytes_received=4200, flows=[
             dict(active=False, relay=True, bytes_received=4200),
@@ -187,6 +334,7 @@ class Lifecycle(unittest.TestCase):
                     mock.patch.object(agent, 'ClientStartup', return_value=startup), \
                     mock.patch.object(agent, 'client_pids', side_effect=scan), \
                     mock.patch.object(agent, 'stop_clients'), \
+                    mock.patch.object(agent, 'wait_for_client_runtime'), \
                     mock.patch.object(agent, 'start_client') as launch, \
                     mock.patch.object(agent, 'reset_client_runtime') as reset, \
                     mock.patch.object(agent.time, 'sleep', side_effect=advance), \
@@ -203,6 +351,49 @@ class Lifecycle(unittest.TestCase):
             lease.assert_called_once_with(9999)
             lease.return_value.close.assert_called_once()
             self.assertEqual(json.loads((state / 'launcher-status.json').read_text())['client_pid'], 5678)
+
+    def test_manual_dashboard_restart_rechecks_routing_and_waits_for_shutdown(self):
+        for new_route in (False, True):
+            with self.subTest(route_became_active=new_route), tempfile.TemporaryDirectory() as folder:
+                state = Path(folder)
+                exe = state / 'prefix/drive_c/ExitLag/ExitLag.exe'
+                status = dict(stage='waiting_client', message='Waiting', requested=True,
+                              updated_at=time.time(), routing=False, relay_active=0, shim_connected=False)
+                calls = []
+                def advance(_):
+                    if not calls:
+                        agent.request_restart(None, None)
+                        if new_route:
+                            status.update(stage='ready', routing=True, shim_connected=True)
+                    else:
+                        agent.STOPPING = True
+                    calls.append('tick')
+                with contextlib.ExitStack() as patches:
+                    def patch(obj, attr, **kwargs):
+                        return patches.enter_context(mock.patch.object(obj, attr, **kwargs))
+                    patches.enter_context(mock.patch.multiple(agent, STATE=state, STOPPING=False,
+                                                              RESTART_REQUESTED=False))
+                    patches.enter_context(mock.patch.object(sys, 'argv', ['auto_agent', '--parent', '9999']))
+                    patch(agent, 'alive', return_value=True)
+                    patch(agent.signal, 'signal')
+                    patch(agent, 'load_identities', return_value={})
+                    patch(agent, 'NativeIdentity')
+                    patch(agent, 'native_pids', return_value={})
+                    patch(agent, 'legacy_active', return_value=False)
+                    patch(agent, 'read_private', return_value=(status, None))
+                    patch(agent, 'Lease')
+                    patch(agent, 'client_pids', return_value=[1234])
+                    stop = patch(agent, 'stop_clients')
+                    wait = patch(agent, 'wait_for_client_runtime')
+                    launch = patch(agent, 'start_client')
+                    patch(agent.time, 'sleep', side_effect=advance)
+                    patches.enter_context(mock.patch('bridge_setup.core.find_client', return_value=exe))
+                    lifecycle = mock.Mock()
+                    for name, method in [('stop', stop), ('wait', wait), ('launch', launch)]:
+                        lifecycle.attach_mock(method, name)
+                    agent.main()
+                cycle = [mock.call.stop(exe), mock.call.wait(mock.ANY), mock.call.launch(exe, mock.ANY)]
+                self.assertEqual(lifecycle.mock_calls, cycle * (1 if new_route else 2) + [mock.call.stop(exe)])
 
     def test_confirmed_startup_crashes_retry_with_a_limit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -285,6 +476,25 @@ class Lifecycle(unittest.TestCase):
                          'Z:/var/run/cheaux-exitlag-%s/session.token' % os.getuid())
         self.assertTrue(order[0][2]['check'])
         self.assertEqual(order[1][1][0][-2:], ['--bridge-launch', '--vulkan'])
+
+    def test_dashboard_restart_requires_one_waiting_client_and_no_games(self):
+        status = dict(stage='waiting_client', requested=True, routing=False, shim_connected=False,
+                      relay_active=0)
+        self.assertTrue(agent.can_restart_dashboard(status, [100], set(), {}))
+        for update in (dict(requested=False), dict(stage='ready'), dict(routing=True),
+                       dict(shim_connected=True), dict(relay_active=1)):
+            self.assertFalse(agent.can_restart_dashboard(dict(status, **update), [100], set(), {}))
+        for pids, games, companions in (([], set(), {}), ([100, 101], set(), {}),
+                                        ([100], {'WoW'}, {}), ([100], set(), {'WoW': 1})):
+            self.assertFalse(agent.can_restart_dashboard(status, pids, games, companions))
+
+    def test_initial_wait_never_kills_wine(self):
+        with mock.patch.object(agent.subprocess, 'run') as run:
+            agent.wait_for_client_runtime(None)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], [str(agent.STATE / 'runtime/bin/wineserver'), '-w'])
+        self.assertEqual(run.call_args.kwargs['env']['WINEPREFIX'], str(agent.STATE / 'prefix'))
+        self.assertTrue(run.call_args.kwargs['check'])
 
     def test_reset_waits_for_the_dedicated_wineserver(self):
         with mock.patch.object(agent.subprocess, 'run') as run:

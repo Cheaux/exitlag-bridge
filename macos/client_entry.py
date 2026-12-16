@@ -16,7 +16,8 @@ def main():
     state = app.parent
     config = json.loads((app / 'Contents/Resources/client.json').read_text())
     arguments = sys.argv[1:]
-    if arguments not in (['--bridge-launch'], ['--bridge-launch', '--vulkan']):
+    if arguments not in (['--bridge-launch'], ['--bridge-launch', '--vulkan'],
+                         ['--bridge-launch', '--vulkan-threaded']):
         os.execv('/usr/bin/open', ['open', '-a', config['bridge_app']])
     prefix = state / 'prefix'
     client = prefix / config['client_relative']
@@ -41,13 +42,13 @@ def main():
         pass
     for key in ('QT_QUICK_BACKEND', 'QT_OPENGL', 'WINELOADER', 'WINEDLLPATH', 'WINELOADERNOEXEC'):
         environment.pop(key, None)
-    if arguments == ['--bridge-launch', '--vulkan']:
-        environment['QSG_RHI_BACKEND'] = 'vulkan'
+    if len(arguments) == 2:
+        loop = 'threaded' if arguments[1] == '--vulkan-threaded' else 'basic'
+        environment.update(QSG_RHI_BACKEND='vulkan', QSG_RENDER_LOOP=loop)
     else:
         # The Vulkan surface can return black after Dock restore.
-        environment.update(QSG_RHI_BACKEND='opengl', QT_OPENGL='software')
+        environment.update(QSG_RHI_BACKEND='opengl', QT_OPENGL='software', QSG_RENDER_LOOP='basic')
     environment.update(WINEPREFIX=str(prefix), WINEDEBUG='-all', MVK_CONFIG_LOG_LEVEL='0',
-                       QSG_RENDER_LOOP='basic',
                        # Qt falls back to Windows message timers when its
                        # precision timer is unavailable under Wine.
                        EXITLAG_MACOS_SAFE_QT_TIMERS='1', EXITLAG_NETD='127.0.0.1:51900',

@@ -9,8 +9,10 @@ struct Status: Decodable, Sendable {
     let games: [String]?
     let routing: Bool?
     let relay_active: Int?
+    let extra_tcp_servers: Int?
     let bytes_received: Int?
     let client_pid: Int32?
+    let restart_agent_pid: Int32?
 }
 
 func readStatus() -> Status? {
@@ -35,6 +37,8 @@ func readStatus() -> Status? {
     @Published var error: String?
     @Published var needsSetup = false
     @Published var settingUp = false
+    @Published var preparingTCP = false
+    @Published var tcpMessage: String?
     @Published var setupMessage = "Download the Windows installer from ExitLag, then choose the .exe below."
     private var agent: Process?
     private var setup: Process?
@@ -72,6 +76,7 @@ func readStatus() -> Status? {
                     }
                 }
                 status = await Task.detached { readStatus() }.value
+                if status?.games?.contains("Forever") == true { tcpMessage = nil }
                 if let agent, !agent.isRunning {
                     if agent.terminationStatus == 0 { NSApp.terminate(nil) }
                     else { error = "The bridge could not finish starting. Open it again to retry." }
@@ -147,6 +152,49 @@ func readStatus() -> Status? {
             }
         }
     }
+    var foreverRunning: Bool { status?.games?.contains("Forever") == true }
+    func prepareForever(undo: Bool) {
+        guard !preparingTCP, !foreverRunning,
+              let command = Bundle.main.url(forResource: "forever_tcp", withExtension: "py",
+                                             subdirectory: "bridge") else { return }
+        preparingTCP = true
+        tcpMessage = nil
+        let interpreter = python
+        Task {
+            let result = await Task.detached {
+                let tool = Process()
+                let output = Pipe()
+                tool.executableURL = URL(fileURLWithPath: interpreter)
+                tool.arguments = ["-I", "-B", command.path] + (undo ? ["--undo"] : [])
+                tool.standardInput = FileHandle.nullDevice
+                tool.standardOutput = output
+                tool.standardError = FileHandle.nullDevice
+                do {
+                    try tool.run()
+                    tool.waitUntilExit()
+                    if tool.terminationStatus == 0 {
+                        let bytes = output.fileHandleForReading.readDataToEndOfFile()
+                        let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !text.isEmpty { return text }
+                    }
+                } catch {}
+                return "Could not verify the WoW Forever installation, settings or backup."
+            }.value
+            preparingTCP = false
+            tcpMessage = result
+        }
+    }
+    var canRestartDashboard: Bool {
+        guard let agent, agent.isRunning, let status else { return false }
+        return status.restart_agent_pid == agent.processIdentifier &&
+            status.stage == "waiting_client" && status.routing == false &&
+            status.games?.isEmpty == true && (status.relay_active ?? -1) == 0 &&
+            abs(Date().timeIntervalSince1970 - status.updated_at) < 3
+    }
+    func restartDashboard() {
+        guard canRestartDashboard, let agent else { return }
+        if Darwin.kill(agent.processIdentifier, SIGUSR1) == 0 { status = nil }
+    }
     func stop() {
         if agent?.isRunning == true { agent?.terminate() }
         if setup?.isRunning == true { setup?.terminate() }
@@ -155,18 +203,19 @@ func readStatus() -> Status? {
         if let error { return error }
         if needsSetup { return settingUp ? "Setting up ExitLag…" : "Set up ExitLag" }
         guard let status else { return "Starting the ExitLag client…" }
+        if status.stage == "companion_pending" || status.stage == "direct" { return status.message }
         if (status.relay_active ?? 0) > 0 {
             return (status.bytes_received ?? 0) > 0
                 ? "Routing WoW TCP traffic through ExitLag" : "Waiting for the game server to respond"
         }
         switch status.stage {
-        case "ready": return "Ready for a supported game"
+        case "ready": return status.games?.isEmpty == false ? status.message : "Ready for a supported game"
         case "waiting_client": return "Connecting to the ExitLag client…"
         default: return status.message
         }
     }
     var ready: Bool {
-        status?.routing == true && error == nil &&
+        status?.stage == "ready" && status?.routing == true && error == nil &&
             ((status?.relay_active ?? 0) == 0 || (status?.bytes_received ?? 0) > 0)
     }
 }
@@ -227,6 +276,26 @@ func readStatus() -> Status? {
                     Text("\(active) active TCP connection\(active == 1 ? "" : "s") · \((launcher.status?.bytes_received ?? 0) / 1024) KB received")
                         .font(.callout).monospacedDigit()
                 }
+                if let extra = launcher.status?.extra_tcp_servers, (1...16).contains(extra) {
+                    Text("\(extra) additional TCP server\(extra == 1 ? "" : "s") learned. Reconnect to the same server to try the new route.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("WoW Forever").font(.headline)
+                    Text(launcher.foreverRunning
+                         ? "Close WoW Forever to request TCP for the next launch."
+                         : "Request TCP so the bridge can route both game connections. This backs up Config.wtf and adds useTCP once.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Use TCP for next launch") { launcher.prepareForever(undo: false) }
+                        Button("Undo") { launcher.prepareForever(undo: true) }
+                        if launcher.preparingTCP { ProgressView().controlSize(.small) }
+                    }.disabled(launcher.preparingTCP || launcher.foreverRunning)
+                    if let message = launcher.tcpMessage {
+                        Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 HStack {
                     Text("Closing this window keeps the bridge running.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -248,6 +317,9 @@ struct ExitLagMenu: View {
     var body: some View {
         Text(launcher.message)
         Button("Show ExitLag dashboard") { launcher.showDashboard() }.disabled(launcher.needsSetup)
+        if launcher.canRestartDashboard {
+            Button("Restart unresponsive dashboard") { launcher.restartDashboard() }
+        }
         Button("Show routing status") { openWindow(id: "main"); NSApp.activate() }
         Divider()
         Button("Quit ExitLag Bridge") { NSApp.terminate(nil) }.keyboardShortcut("q")

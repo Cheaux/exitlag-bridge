@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installers'))
 
 import auto_agent
+import check_client
 from bridge_setup import client_compat as compat
 
 
@@ -68,6 +69,27 @@ class ClientCompatibility(unittest.TestCase):
         self.package(b'build two')
         self.assertEqual(self.install(), 'installed')
         self.assertEqual(self.install(), 'current')
+
+    def test_read_only_client_check_detects_updates_and_local_drift(self):
+        self.assertEqual(check_client.check(self.state)['components'], 'no_receipt')
+        self.assertFalse((self.state / compat.BACKUPS).exists())
+        self.install()
+        before = {p: p.stat().st_mtime_ns for p in self.paths}
+        self.assertEqual(check_client.check(self.state),
+                         dict(client=compat.PROFILE, components='match_receipt'))
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.paths})
+        self.paths[0].write_bytes(b'changed')
+        self.paths[2].unlink()
+        self.paths[-1].unlink()
+        self.paths[-1].symlink_to(self.client)
+        drift = check_client.check(self.state)
+        self.assertEqual(drift['affected'], ['runtime/iphlpapi.dll', 'system32/iphlpapi.dll', 'nfextlag.sys'])
+        self.assertNotIn(str(self.state), json.dumps(drift))
+        self.assertTrue(self.paths[-1].is_symlink())
+        self.client.write_bytes(b'x' * compat.CLIENT_SIZE)
+        self.assertEqual(check_client.check(self.state), {'client': 'unrecognized'})
+        self.client.unlink()
+        self.assertEqual(check_client.check(self.state), {'client': 'missing'})
 
     def test_wrong_client_even_with_same_size_is_untouched(self):
         self.client.write_bytes(b'x' * compat.CLIENT_SIZE)
@@ -168,7 +190,7 @@ class ClientCompatibility(unittest.TestCase):
             compat.restore_client_compat(self.state)
         self.assertTrue(path.exists())
 
-    def test_verified_components_are_in_place_before_boot_and_retry_swaps_renderer(self):
+    def test_verified_client_retries_on_vulkan_without_returning_to_opengl(self):
         def check_runtime(*args, **kwargs):
             self.assertEqual(self.install(), 'current')
         with mock.patch.object(auto_agent, 'HERE', self.assets.parent), \
@@ -178,9 +200,11 @@ class ClientCompatibility(unittest.TestCase):
                 mock.patch.object(auto_agent.subprocess, 'run', side_effect=check_runtime), \
                 mock.patch.object(auto_agent.subprocess, 'Popen') as launch:
             auto_agent.start_client(self.client, None)
-            self.assertEqual(launch.call_args.args[0][-2:], ['--bridge-launch', '--vulkan'])
+            self.assertEqual(launch.call_args.args[0][-2:], ['--bridge-launch', '--vulkan-threaded'])
             auto_agent.start_client(self.client, None, alternate_renderer=True)
-            self.assertEqual(launch.call_args.args[0][-1], '--bridge-launch')
+            self.assertEqual(launch.call_args.args[0][-2:], ['--bridge-launch', '--vulkan'])
+            auto_agent.start_client(self.client, None)
+            self.assertEqual(launch.call_args.args[0][-2:], ['--bridge-launch', '--vulkan-threaded'])
 
     def test_root_never_writes_an_install(self):
         with mock.patch.object(os, 'geteuid', return_value=0):

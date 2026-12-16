@@ -70,7 +70,7 @@ ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
 | World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
 | World of Warcraft Forever | Linux, ExitLag 5.25.0 | Untested | Live game routing still needs a test on a physical Linux PC. |
-| World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The Mac bridge relayed IPv4 TCP in the world. A separate UDP connection went directly to the server. |
+| World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | One session used relayed TCP and direct UDP. A [one-launch TCP test](../macos/README.md#try-tcp-for-wow-forever) showed two bidirectional TCP relays in the world before and after a reconnect. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
 | Tibia | Native Linux | Detection only | In-world flows recognized; no redirect was supplied in the recorded test. |

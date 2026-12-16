@@ -7,9 +7,9 @@ Earlier versions supported World of Warcraft Classic Era gameplay on both platfo
 
 > **Linux testing for ExitLag 5.25.0**
 >
-> Bridge 0.4.1 started successfully in Arch Linux and Ubuntu VMs. I haven’t
-> tested live game routing with this version yet. I’ll test it on my Linux PC
-> when I have access to it again. [VM test results](docs/compatibility.md#exitlag-5250-source-build)
+> Bridge 0.4.1 passed startup and isolated TCP/UDP checks in Arch Linux and
+> Ubuntu VMs. Live Linux game routing remains untested with this version.
+> [VM test results](docs/compatibility.md#exitlag-5250-source-build)
 
 [Project website](https://cheaux.github.io/exitlag-bridge/) ·
 [Get the current build](#install-exitlag-bridge-on-linux-or-mac) ·
@@ -87,7 +87,7 @@ ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
 | World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
 | World of Warcraft Forever | Linux, ExitLag 5.25.0 | Untested | Live game routing still needs a test on a physical Linux PC. |
-| World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The Mac bridge relayed IPv4 TCP in the world. A separate UDP connection went directly to the server. |
+| World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The [optional TCP setting](macos/README.md#try-tcp-for-wow-forever) produced two in-world relays, including after a reconnect. UDP stays direct. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
 | Tibia | Native Linux | Detection only | In-world flows recognized; no redirect was supplied in the recorded test. |
@@ -102,7 +102,7 @@ See [compatibility and evidence](docs/compatibility.md) for limits and use the
 
 ## macOS compatibility bridge
 
-The experimental [Mac launcher and TCP routing backend](macos/README.md) open the official ExitLag dashboard and show routing status in the menu bar. The Mac adapter handles selected WoW IPv4 TCP connections. A working TCP relay can coexist with a direct UDP connection, so check both Home and World latency inside WoW. UDP and IPv6 game routing remain unsupported.
+The [Mac launcher](macos/README.md) opens the official dashboard and shows routing status in the menu bar. The bridge routes selected WoW IPv4 TCP connections. UDP and IPv6 stay direct. For Forever, close the game and choose **Show routing status → Use TCP for next launch** to try both connections over TCP. Compare Home and World in WoW.
 
 The release-preparation installers provide fresh setup on macOS and Linux. Users download the official Windows `.exe` from ExitLag, choose it in the bridge, and complete the vendor wizard themselves. Wine is downloaded separately from pinned upstream releases and checked by SHA-256. No proprietary client or account state is bundled. See [`installers/README.md`](installers/README.md) for packages, requirements, validation limits and removal.
 

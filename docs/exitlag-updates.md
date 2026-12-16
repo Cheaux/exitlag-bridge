@@ -5,6 +5,14 @@ reproduces a private ABI (`nfapi`) against a specific build, so an update can
 change what the client expects without any visible symptom until it crashes or
 silently stops being steered.
 
+## Check an installed bridge
+
+From the checkout, run `python3 installers/check_client.py` as the game user
+on macOS or Linux. It compares the client with the pinned 5.25.0 build and
+six installed files with the local receipt, without starting Wine or writing
+to the prefix. An `unrecognized` client needs a new compatibility review.
+A receipt match alone cannot confirm startup or routing.
+
 ## Linux client sign-in and startup — 2026-11-27
 
 ExitLag 5.24.0 started, rendered its CAPTCHA and signed in with Wine 11.19

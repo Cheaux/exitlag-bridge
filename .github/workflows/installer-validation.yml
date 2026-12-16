@@ -17,6 +17,17 @@ on:
       - 'macos/wine-patches/0003-resolve-client-imports.patch'
       - 'macos/wine-socket-companion.c'
       - 'macos/test_client_compat.py'
+      - 'macos/client_entry.py'
+      - 'macos/forever_tcp.py'
+      - 'macos/test_forever_tcp.py'
+      - 'macos/companion.py'
+      - 'macos/test_client_app.py'
+      - 'macos/auto_service.py'
+      - 'macos/auto_agent.py'
+      - 'macos/wow_sockets.py'
+      - 'macos/doctor.py'
+      - 'macos/test_auto_launcher.py'
+      - 'macos/test_doctor.py'
       - 'macos/vm_tunnel.py'
       - 'macos/vm-owner.c'
       - 'macos/vm_udp.py'
@@ -59,7 +70,9 @@ jobs:
       - name: Check installer security and lifecycle
         run: |
           python3 tests/test_installer.py
-          (cd macos && python3 -m unittest test_client_compat test_vm_tunnel)
+          (cd macos && python3 -m unittest test_client_compat test_vm_tunnel test_doctor test_forever_tcp \
+            test_auto_launcher.GameServers test_auto_launcher.CompanionUpgrade test_auto_launcher.Records \
+            test_client_app.ClientApplication.test_dashboard_renderer_fallback_preserves_wine_launch)
           cc -std=c17 -Werror -Wconversion -Wall -Wextra -fsyntax-only tools/vm-wow-udp.c
       - name: Build the native Linux backend
         run: |
