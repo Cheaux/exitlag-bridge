@@ -6,6 +6,7 @@ import secrets
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -64,9 +65,34 @@ class ForeverRouting(unittest.TestCase):
         self.bridge.active_pid = None
         self.assertEqual(self.reply()[1], 0)
         self.bridge.active_pid = 123
-        self.bridge.drop_peer(self.bridge.peer)
+        self.bridge.drop_peer(self.bridge.current_peer())
         self.assertEqual(self.reply()[1], 0)
         self.assertFalse(self.bridge.pending)
+
+    def test_first_request_during_handshake_uses_acknowledged_peer(self):
+        # Pause the IPC thread between sending ACK and publishing the peer.
+        # Start the first game request while publication is still pending.
+        self.bridge.drop_peer(self.bridge.current_peer())
+        requested = threading.Event()
+        peer_type, current = b.Peer, self.bridge.current_peer
+
+        def publish(sock):
+            requested.wait(timeout=2)
+            return peer_type(sock)
+
+        def read():
+            requested.set()
+            return current()
+
+        with mock.patch.object(b, 'Peer', side_effect=publish), \
+                mock.patch.object(self.bridge, 'current_peer', side_effect=read):
+            try:
+                shim = Shim(self.bridge)
+                self.addCleanup(shim.close)
+                self.assertEqual(self.reply()[1], 1)
+                self.assertTrue(requested.is_set())
+            finally:
+                requested.set()
 
     def test_unknown_syn_needs_independent_owner_and_exact_socket_check(self):
         self.assertEqual(self.reply(owner=0)[1], 0)

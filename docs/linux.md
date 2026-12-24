@@ -45,6 +45,11 @@ Quit the game and ExitLag Bridge. Install the new package using the same method
 as before. The bridge keeps your existing Wine prefix and game mappings.
 If you switch methods, [remove the old program](#removal) first.
 
+If you already installed an older **0.4.1 Debian package**, the new file
+has the same version number. Reinstall it from the new download folder with
+`sudo dpkg --install ./exitlag-bridge_0.4.1_amd64.deb`. For a portable
+installation, repeat [step 2](#2-install-the-portable-archive) using the new archive.
+
 The bridge and the Windows client update separately. The 5.25.0 compatibility
 files apply automatically when the launcher recognizes that client build.
 If you still have an earlier client, use the official installer in

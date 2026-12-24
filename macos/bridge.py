@@ -265,12 +265,17 @@ class Bridge:
         with self.stats_lock:
             self.stats[name] += amount
 
+    def current_peer(self):
+        # accept_ipc holds this lock from before the ACK until the peer is
+        # published. A request arriving immediately after the ACK must wait.
+        with self.peer_lock:
+            return self.peer
+
     def snapshot(self):
         with self.stats_lock:
             result = dict(self.stats)
             result["flows"] = [dict(flow) for flow in self.flows]
-        with self.peer_lock:
-            result["shim_connected"] = self.peer is not None
+        result["shim_connected"] = self.current_peer() is not None
         return result
 
     @staticmethod
@@ -320,8 +325,7 @@ class Bridge:
 
     def heartbeat(self):
         while not self.stop_event.wait(2):
-            with self.peer_lock:
-                peer = self.peer
+            peer = self.current_peer()
             if not peer or not peer.lock.acquire(blocking=False):
                 continue
             try:
@@ -338,8 +342,7 @@ class Bridge:
     def select_route(self, pid, identity, local, original):
         if not pid or not identity:
             return original
-        with self.peer_lock:
-            peer = self.peer
+        peer = self.current_peer()
         if peer is None:
             return original
         try:

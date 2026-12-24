@@ -309,13 +309,13 @@ class GameBridge(wire.Bridge):
         ip = ipaddress.IPv4Address(remote[0])
         if remote[1] != 3724 or not ip.is_global or ip.is_multicast or ip.is_reserved or not local[1]:
             return False
-        if not self.active_pid or not self.peer or not self.socket_adapter:
+        game_pid = self.active_pid
+        if not game_pid or not self.socket_adapter or self.current_peer() is None:
             self.count('not_ready')
             return False
         if outside_ranges(ip) and remote[0] not in self.extra_servers:
             self.count('outside_ranges')
             return False
-        game_pid = self.active_pid
         if not pid:
             pid = self.game.syn_owner(game_pid, local, remote)
             if not pid:
@@ -327,7 +327,7 @@ class GameBridge(wire.Bridge):
                 self.count('other_owner')
                 return False
             self.count('wine_requests')
-        if not self.game.path(game_pid):
+        if self.active_pid != game_pid or not self.game.path(game_pid):
             return False
         now = time.monotonic()
         with self.pending_lock:
