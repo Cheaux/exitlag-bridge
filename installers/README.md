@@ -1,12 +1,12 @@
 # Install ExitLag Bridge
 
 For the official **ExitLag 5.25.0 x64** client, choose **Bridge 0.4.1**.
-The [older alpha releases](https://github.com/Cheaux/exitlag-bridge/releases)
-predate these compatibility changes.
+Linux installers are available in [v0.4.1-alpha.2](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2).
+Build the Mac package from source for this client version.
 
 | System | Get started |
 |---|---|
-| Arch Linux and Ubuntu x86_64 | [Get a Linux test build](../docs/linux.md#get-bridge-041) or [build both package formats](#build-the-linux-packages). |
+| Arch Linux and Ubuntu x86_64 | [Download a Linux installer](../docs/linux.md#get-bridge-041) or [build both package formats](#build-the-linux-packages). |
 | Apple Silicon Mac | [Build and install the Mac package](#macos). |
 
 The bridge is GPL-3.0-only. Obtain the Windows installer from

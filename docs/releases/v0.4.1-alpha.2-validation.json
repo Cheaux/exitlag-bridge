@@ -1,0 +1,30 @@
+{
+  "release": "v0.4.1-alpha.2",
+  "status": "experimental",
+  "release_url": "https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2",
+  "source_commit": "cc4a56968b1f866bcb9ce14a2ad01de45d4b3295",
+  "ci_url": "https://github.com/Cheaux/exitlag-bridge/actions/runs/51676764137",
+  "source_privacy_ci_url": "https://github.com/Cheaux/exitlag-bridge/actions/runs/51676764117",
+  "linux_build": "linux-ubuntu-22.04",
+  "ci_artifact_sha256": "b740af8e71b5aeaabd1b6d2bc752ec8fea1878ae8fb4a88e048b97385eb35081",
+  "installer_validation": {
+    "ubuntu-22.04": "passed",
+    "ubuntu-24.04": "passed"
+  },
+  "release_checks": {
+    "installer_checksums_match_ci": true,
+    "matching_program_files_per_installer": 62,
+    "desktop_entries_per_installer": 1,
+    "bridge_source_matches_commit": true,
+    "wine_source_matches_ci": true,
+    "public_downloads_match_uploaded_files": true,
+    "official_client_bundled": false
+  },
+  "sha256": {
+    "SHA256SUMS": "b1b75f8e64eab0d49c23ca86b3ff4558068531114ee404e50d08e2766d3f0851",
+    "exitlag-bridge-0.4.1-alpha.2-source.zip": "b700fdce65b7bd009242aaa4d980f42cbc4d110ef08ca79fccffdbb731252217",
+    "exitlag-bridge-0.4.1-linux-x86_64.tar.gz": "442a6c947cc0cbe94b0acf636fc24a56419943eee454dab00df5305442585ead",
+    "exitlag-bridge-wine-source.tar.gz": "ed1a76d72ac2dc3b28a91489b3cd2875be5aa3a053b9bb6f8a72e276393afc05",
+    "exitlag-bridge_0.4.1_amd64.deb": "19708ebb7f010ffb6e2e3e4537631a8cdbc9da0ca3802eb109e4437011a886ff"
+  }
+}
