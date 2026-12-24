@@ -6,9 +6,8 @@ in an Arch VM. The [WoW Forever adapter](linux.md#wow-forever-on-linux)
 carried two TCP connections in-world on a physical Arch Linux PC.
 CachyOS users can try the same steps. CachyOS has not been tested separately.
 
-1. [Get the 0.4.1 test build](linux.md#get-bridge-041). The artifact named
-   `linux-ubuntu-22.04` contains the portable x86_64 installer for Arch.
-   Unzip it and open `releases`. Choose `exitlag-bridge-0.4.1-linux-x86_64.tar.gz`.
+1. [Download the x86_64 portable archive](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge-0.4.1-linux-x86_64.tar.gz)
+   from [GitHub Releases](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2) and [verify its checksum](linux.md#get-bridge-041).
 2. Check the [desktop prerequisites](linux.md#before-you-start) and install the
    [Arch packages](linux.md#arch-linux). On Wayland, include `xorg-xwayland`.
 3. Quit any running bridge and [install the portable archive](linux.md#2-install-the-portable-archive).

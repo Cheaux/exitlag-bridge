@@ -4,28 +4,25 @@ Use **Bridge 0.4.1** with the official **ExitLag 5.25.0 x64** Windows client.
 The earlier 0.4.0 alpha installer lacks the new compatibility files.
 
 > The client started in Arch Linux and Ubuntu VMs. The optional Forever mode
-> in this checkout also carried two live TCP connections on Arch Linux.
+> also carried two live TCP connections on Arch Linux.
 > [See the test results](compatibility.md#exitlag-5250-source-build).
 
 ## Get Bridge 0.4.1
 
-* **Test build** — Open [Installer validation runs on main](https://github.com/Cheaux/exitlag-bridge/actions/workflows/installer-validation.yml?query=branch%3Amain+event%3Apush).
-  Choose the latest successful run from this repository. Under **Artifacts**,
-  download `linux-ubuntu-22.04` and unzip it. Open the `releases` folder.
-  Use your GitHub account to [download the artifact](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
-  This project keeps the artifacts for seven days.
-* **Source build** — If the artifact has expired, [build the packages on Ubuntu](../installers/README.md#build-the-linux-packages).
-  Open `build/releases` in your checkout.
+Choose **one** installer from [GitHub Releases · v0.4.1-alpha.2](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2).
+You can download either file without signing in to GitHub.
 
-The artifact name identifies the build machine. You don’t need to install Ubuntu 22.04.
-Choose **one** file from the folder.
-
-| Desktop | Package |
+| Desktop | Download |
 |---|---|
-| Arch Linux or an Arch-based system such as CachyOS | `exitlag-bridge-0.4.1-linux-x86_64.tar.gz` |
-| Ubuntu | `exitlag-bridge_0.4.1_amd64.deb` or the portable archive above |
+| Arch Linux and Arch-based systems | [Portable archive (.tar.gz)](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge-0.4.1-linux-x86_64.tar.gz) |
+| Ubuntu | [Debian package (.deb)](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge_0.4.1_amd64.deb) or the portable archive above |
 
-CachyOS has not been tested separately. The Wine source archive is for developers.
+The [SHA-256 checksums](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/SHA256SUMS) cover both installers and the source archives.
+To check a downloaded file, save `SHA256SUMS` beside it and run
+`sha256sum --check --ignore-missing SHA256SUMS`. Confirm your installer reports `OK`.
+
+CachyOS has not been tested separately. Developers can also
+[build both packages from source](../installers/README.md#build-the-linux-packages).
 
 ## Before you start
 
@@ -136,7 +133,8 @@ applications menu.
 The regular **ExitLag Bridge** launcher has an optional compatibility mode
 for WoW Forever. It uses the Mac bridge’s Wine socket companion and requires
 separate Wine prefixes for the game and ExitLag. If the option is missing,
-install a build that includes this change. Older 0.4.1 builds lack the adapter.
+[upgrade to the current release](#upgrading-an-existing-installation). Older
+0.4.1 builds lack the adapter.
 
 1. After [setting up the client](#3-set-up-the-official-client), quit any
    running bridge session. Open **Configure games** on the ExitLag Bridge

@@ -25,12 +25,12 @@ Earlier versions supported World of Warcraft Classic Era gameplay on both platfo
 
 ## Install ExitLag Bridge on Linux or Mac
 
-For the official **ExitLag 5.25.0 x64** client, use **Bridge 0.4.1** from
-`main`. The earlier alpha downloads lack the new compatibility files.
+For the official **ExitLag 5.25.0 x64** client, use the
+[Linux v0.4.1-alpha.2 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2) or build the Mac installer from `main`.
 
 | Platform | Get Bridge 0.4.1 | Requirements |
 |---|---|---|
-| Linux x86_64 | [Download a test build or build from source](docs/linux.md#get-bridge-041), then follow the [Linux setup guide](docs/linux.md). | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
+| Linux x86_64 | [Portable archive](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge-0.4.1-linux-x86_64.tar.gz) · [Ubuntu package](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge_0.4.1_amd64.deb) · [Linux setup guide](docs/linux.md) | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
 | Apple Silicon Mac | [Build and install the Mac package](installers/README.md#macos). | macOS 15+, Rosetta and a supported WoW installation. Routing covers IPv4 TCP only. |
 
 First open shows **Download from ExitLag** and **Choose installer…** buttons.
@@ -73,9 +73,9 @@ native interception, process attribution and traffic steering; it does not
 independently implement ExitLag's remote route API or relay protocol. A valid
 official client, account and subscription are required.
 
-See the [installation instructions](installers/README.md) for test builds
-and the [Releases page](https://github.com/Cheaux/exitlag-bridge/releases)
-for older packages.
+See the [installation instructions](installers/README.md) for source builds
+and [GitHub Releases](https://github.com/Cheaux/exitlag-bridge/releases)
+for installers, checksums and corresponding source archives.
 
 ## Games tested
 
