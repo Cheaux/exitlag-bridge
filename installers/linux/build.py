@@ -19,7 +19,9 @@ from bridge_setup.core import VERSION
 FILES = ('backend/exitlag-netd', 'backend/run-tcp-redirect.sh', 'backend/runtime-guard.sh',
          'backend/nft-setup.sh', 'backend/nft-teardown.sh', 'installers/linux/app.py',
          'installers/linux/run_root.py', 'installers/setup.py', 'LICENSE', 'THIRD_PARTY.md',
-         'docs/provenance-review.md')
+         'docs/provenance-review.md', 'installers/linux/forever.py',
+         'macos/bridge.py', 'macos/companion.py', 'macos/wine_socket.py', 'macos/wow_sockets.py',
+         'macos/forever_tcp.py')
 
 
 def populate(target):
@@ -27,6 +29,7 @@ def populate(target):
     for name in FILES:
         destination = target / name; destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, destination)
+    shutil.copy2(ROOT / 'build/forever/ForeverOwner.exe', target / 'installers/linux/ForeverOwner.exe')
     for name in ('installers/bridge_setup', 'installers/payloads', 'LICENSES'):
         shutil.copytree(ROOT / name, target / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     (target / '.exitlag-bridge-program').write_text(VERSION + '\n')
@@ -68,6 +71,7 @@ def main():
         parser.error('Build Linux packages on Linux')
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     if arch != 'amd64': parser.error('The Linux beta supports amd64')
+    subprocess.run(['bash', str(ROOT / 'installers/linux/build-owner.sh')], check=True)
     output = args.output.resolve(); output.mkdir(parents=True, exist_ok=True)
     staging = ROOT / 'build/linux-package'
     shutil.rmtree(staging, ignore_errors=True); staging.mkdir(parents=True)

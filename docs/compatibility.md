@@ -10,8 +10,19 @@ The 0.4.1 source build checks the official x64 executable against SHA-256
 It selects matching compatibility components for Wine 11.17 and leaves the
 official executable unchanged. Older public installer links predate this build.
 
-**Linux game routing is untested with ExitLag 5.25.0.** The checks below
-ran in x86_64 VMs. Testing on the maintainer’s Linux PC is pending.
+An Arch Linux test on December 24, 2026 used the 0.4.1 helper with the
+[optional Forever adapter](linux.md#wow-forever-on-linux) from this checkout.
+The standard routing path repeatedly disconnected shortly after login.
+Direct connections stayed up. With the adapter, two consecutive connections
+to character selection completed through ExitLag, including a reconnect.
+The player then confirmed stable in-world play while two simultaneous TCP
+connections carried data in both directions. The game socket byte counts
+matched the companion sockets connected to the official client.
+
+The test used separate Wine prefixes and the one-launch TCP preference.
+This verifies TCP routing on that machine. UDP, IPv6, other games and any
+latency improvement over a direct connection remain unverified. Earlier
+0.4.1 packages lack this opt-in adapter. The table below covers VM tests.
 
 | QEMU guest | Bridge package | Client startup | Isolated transport checks |
 |---|---|---|---|
@@ -69,7 +80,7 @@ ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
 | World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
-| World of Warcraft Forever | Linux, ExitLag 5.25.0 | Untested | Live game routing still needs a test on a physical Linux PC. |
+| World of Warcraft Forever | Arch Linux, ExitLag 5.25.0 | In-world TCP verified | Two simultaneous TCP relays with the optional Forever adapter. |
 | World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | One session used relayed TCP and direct UDP. A [one-launch TCP test](../macos/README.md#try-tcp-for-wow-forever) showed two bidirectional TCP relays in the world before and after a reconnect. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
@@ -116,8 +127,8 @@ The current Mac adapter recognizes Classic Era and Forever at the standard WoW
 installation paths and supports IPv4 TCP only. Linux uses exact executable or
 Wine-prefix mappings; UDP/IPv6 experiments do not imply support for every game.
 
-Further tests include reboot and sleep recovery, additional Macs and a full
-game session on physical Linux hardware with ExitLag 5.25.0.
+Further tests include reboot and sleep recovery, additional Macs, longer
+game sessions and direct versus relayed latency in the same zone.
 
 Use the game-compatibility issue template for new reports. Include the exact game
 build, OS/architecture, client/Wine versions, tested stage, observed relay traffic

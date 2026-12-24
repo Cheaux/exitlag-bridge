@@ -10,6 +10,14 @@ def outside_ranges(address):
     return not any(address in network for network in BASE_NETWORKS)
 
 
+def recent_servers(previous, current, now):
+    """Keep at most 16 additional WoW peers for 30 minutes in this session."""
+    latest = dict(previous)
+    latest.update((ip, now) for ip in current)
+    ordered = sorted(latest.items(), key=lambda pair: (-pair[1], pair[0]))
+    return {ip: stamp for ip, stamp in ordered[:16] if now - stamp < 1800}
+
+
 def public_peer(line):
     """Parse one numeric lsof name. Ignore bound, private and non-unicast peers."""
     match = re.fullmatch(r'n([0-9.]+):([0-9]{1,5})->([0-9.]+):([0-9]{1,5})', line)

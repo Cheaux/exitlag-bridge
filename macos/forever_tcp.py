@@ -38,15 +38,20 @@ def suffix(data):
 
 
 def change(*, undo=False):
+    return change_for(CONFIG, EXECUTABLE, STATE, game_running, undo=undo)
+
+
+def change_for(config, executable, state, running, *, undo=False):
+    """Apply the same reversible one-launch preference on either platform."""
     from bridge_setup.component_io import atomic_file, private_directory, read_file
 
     if os.geteuid() == 0 or os.getuid() != os.geteuid():
         raise ValueError('Run as the game user')
-    if game_running():
+    if running():
         return RUNNING
-    if CONFIG.resolve(strict=True) != CONFIG or not EXECUTABLE.is_file():
+    if config.resolve(strict=True) != config or not executable.is_file():
         raise ValueError('Expected the standard Forever installation')
-    fd = os.open(CONFIG, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+    fd = os.open(config, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         info = os.fstat(fd)
@@ -57,8 +62,8 @@ def change(*, undo=False):
         if (len(before) != info.st_size or b'\0' in before or
                 not re.search(rb'(?im)^[ \t]*SET[ \t]+', before.removeprefix(b'\xef\xbb\xbf'))):
             raise ValueError('Unexpected game configuration')
-        backup = STATE / 'forever-tcp' / 'before.wtf'
-        private_directory(STATE)
+        backup = state / 'forever-tcp' / 'before.wtf'
+        private_directory(state)
         private_directory(backup.parent)
         if undo:
             try:
@@ -78,9 +83,9 @@ def change(*, undo=False):
             atomic_file(backup, before, 0o600)
             if read_file(backup, private=True, limit=MAX_BYTES) != before:
                 raise OSError('Could not verify configuration backup')
-        if game_running():
+        if running():
             return RUNNING
-        current = CONFIG.lstat()
+        current = config.lstat()
         if (not os.path.samestat(current, info) or current.st_nlink != 1
                 or current.st_uid != os.getuid() or current.st_mtime_ns != info.st_mtime_ns
                 or os.pread(fd, len(before) + 1, 0) != before):
@@ -97,7 +102,7 @@ def change(*, undo=False):
                     os.ftruncate(fd, len(before))
                 raise OSError('Incomplete preference write')
         os.fsync(fd)
-        if os.pread(fd, len(after) + 1, 0) != after or not os.path.samestat(CONFIG.lstat(), info):
+        if os.pread(fd, len(after) + 1, 0) != after or not os.path.samestat(config.lstat(), info):
             raise OSError('Configuration changed during update')
         return UNDONE if undo else PREPARED
     finally:

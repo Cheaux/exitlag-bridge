@@ -68,7 +68,7 @@
       <section id="platforms" aria-labelledby="platform-heading">
         <h2 id="platform-heading">Platform support</h2>
         <div class="columns">
-          <div class="platform"><h3>Linux · Arch and Ubuntu</h3><p>Bridge 0.4.1 passed startup and isolated TCP/UDP checks with ExitLag 5.25.0 in Arch and Ubuntu VMs. Live Linux game routing remains untested with this version.</p><p class="detail">The maintainer verified WoW Classic Era gameplay on Arch with an earlier version of the bridge.</p></div>
+          <div class="platform"><h3>Linux · Arch and Ubuntu</h3><p>Bridge 0.4.1 passed startup and isolated TCP/UDP checks with ExitLag 5.25.0 in Arch and Ubuntu VMs.</p><p class="detail">The <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/docs/linux.md#wow-forever-on-linux">WoW Forever compatibility mode</a> carried two TCP connections during gameplay on Arch.</p></div>
           <div class="platform"><h3>Mac · Apple Silicon</h3><p>A macOS 15+ installer with a graphical launcher and native routing helper. Open ExitLag Bridge to reach the official dashboard.</p><p class="detail">Current routing is WoW-specific and IPv4 TCP only. Live testing used macOS 27.2. Intel binaries are not supplied. Mac installers are unsigned and not notarized.</p></div>
         </div>
       </section>
@@ -92,7 +92,7 @@
             <tr><td>WoW Classic Era · Arch Linux</td><td class="status">Working</td><td>Maintainer-verified gameplay on Arch with the original bridge.</td></tr>
             <tr><td>WoW Classic Era · Mac</td><td class="status">Working</td><td>Stable world gameplay with bidirectional relay traffic.</td></tr>
             <tr><td>WoW Forever · Linux and Apple Silicon Mac</td><td class="status">Earlier versions</td><td>The maintainer played on both platforms before ExitLag 5.24.2.</td></tr>
-            <tr><td>WoW Forever · Linux · 5.25.0</td><td>Untested</td><td>Live Linux game routing has yet to be tested with this version.</td></tr>
+            <tr><td>WoW Forever · Arch Linux · 5.25.0</td><td class="status">In-world TCP verified</td><td>Two simultaneous connections through the optional Forever adapter. UDP and IPv6 stay direct.</td></tr>
             <tr><td>WoW Forever · Apple Silicon Mac · 5.25.0</td><td>Partial</td><td>One session used relayed TCP and direct UDP. With the <a href="#forever-tcp">optional TCP setting</a>, two TCP relays carried game traffic before and after a reconnect.</td></tr>
             <tr><td>Minecraft Java · Linux</td><td class="status">Unstable</td><td>Traffic relayed, but sessions disconnected.</td></tr>
             <tr><td>Dota 2 / Tibia · Linux</td><td class="status">Detection only</td><td>Traffic recognized; working relay routing was not established.</td></tr>
@@ -110,7 +110,7 @@
       </section>
       <section id="faq" class="faq" aria-labelledby="faq-heading">
         <h2 id="faq-heading">ExitLag on Linux and Mac: common questions</h2>
-        <details open><summary>Does ExitLag work on Linux?</summary><p>ExitLag 5.25.0 passed <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/docs/compatibility.md#exitlag-5250-source-build">VM checks</a> on Arch Linux and Ubuntu. Live Linux game routing remains untested with this version.</p></details>
+        <details open><summary>Does ExitLag work on Linux?</summary><p>ExitLag 5.25.0 passed <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/docs/compatibility.md#exitlag-5250-source-build">VM checks</a> on Arch Linux and Ubuntu. In <strong>Configure games</strong>, enable <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/docs/linux.md#wow-forever-on-linux">WoW Forever compatibility mode</a> for the TCP routing tested on Arch.</p></details>
         <details open><summary>Can I use ExitLag on an Apple Silicon Mac?</summary><p>Yes. The experimental Mac bridge supports WoW Classic Era and Forever on macOS 15 or later. It routes IPv4 TCP only. UDP and IPv6 stay direct.</p></details>
         <details open id="forever-tcp"><summary>How do I try TCP in WoW Forever on Mac?</summary><p>Quit WoW, then choose <strong>Show routing status → Use TCP for next launch</strong> in the bridge menu. Start Forever from Battle.net. The bridge backs up your settings first. WoW may clear the preference at startup. <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/macos/README.md#try-tcp-for-wow-forever">Check connections or undo a pending request</a>.</p></details>
         <details><summary>What if the Mac dashboard flashes white or stalls?</summary><p>The updated launcher uses threaded Vulkan for ExitLag 5.25.0. If the dashboard stalls, finish any sign-in check and close WoW. When routing is inactive, choose <strong>Restart unresponsive dashboard</strong> in the bridge menu. <a href="https://github.com/Cheaux/exitlag-bridge/blob/main/docs/faq.md#why-is-the-mac-dashboard-flashing-white">Dashboard recovery</a>.</p></details>

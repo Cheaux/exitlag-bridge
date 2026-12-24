@@ -45,7 +45,11 @@ run_test() {   # run_test <name> <requirement: none|root|exitlag> <command...>
         results+=("PASS  $name"); pass=$((pass+1)); printf '    PASS\n'
     else
         results+=("FAIL  $name  (see $outdir/${name//[^a-zA-Z0-9]/_}.log)"); fail=$((fail+1))
-        printf '    FAIL -- last lines:\n'; tail -5 "$outdir/${name//[^a-zA-Z0-9]/_}.log" | sed 's/^/      /'
+        # Include tracebacks from account-free tests. Keep the short excerpt
+        # for tests that use an installed client or elevated privileges.
+        local lines=5
+        if [[ "$req" == none ]]; then lines=40; fi
+        printf '    FAIL -- last lines:\n'; tail -n "$lines" "$outdir/${name//[^a-zA-Z0-9]/_}.log" | sed 's/^/      /'
     fi
 }
 
@@ -68,6 +72,7 @@ if [[ "$tier" == unit || "$tier" == system || "$tier" == live || "$tier" == all 
     run_test "process discovery"      none "$repo_root/tests/discovery-test.sh"
     run_test "identity-map assistant" none "$repo_root/tests/identity-assistant-test.sh"
     run_test "setup simulation"       none "$repo_root/tests/setup-simulation-test.sh"
+    run_test "WoW Forever adapter"   none python3 -I "$repo_root/tests/test_linux_forever.py"
 fi
 
 # ---------------------------------------------------------------- system

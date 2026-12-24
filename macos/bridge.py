@@ -265,12 +265,17 @@ class Bridge:
         with self.stats_lock:
             self.stats[name] += amount
 
+    def current_peer(self):
+        # accept_ipc holds this lock from before the ACK until the peer is
+        # published. A request arriving immediately after the ACK must wait.
+        with self.peer_lock:
+            return self.peer
+
     def snapshot(self):
         with self.stats_lock:
             result = dict(self.stats)
             result["flows"] = [dict(flow) for flow in self.flows]
-        with self.peer_lock:
-            result["shim_connected"] = self.peer is not None
+        result["shim_connected"] = self.current_peer() is not None
         return result
 
     @staticmethod
@@ -320,8 +325,7 @@ class Bridge:
 
     def heartbeat(self):
         while not self.stop_event.wait(2):
-            with self.peer_lock:
-                peer = self.peer
+            peer = self.current_peer()
             if not peer or not peer.lock.acquire(blocking=False):
                 continue
             try:
@@ -338,8 +342,7 @@ class Bridge:
     def select_route(self, pid, identity, local, original):
         if not pid or not identity:
             return original
-        with self.peer_lock:
-            peer = self.peer
+        peer = self.current_peer()
         if peer is None:
             return original
         try:
@@ -390,6 +393,16 @@ class Bridge:
                 continue
             threading.Thread(target=self.handle_client, args=(client, local), daemon=True).start()
 
+    def lookup_flow(self, client, local):
+        """Return the kernel destination and the verified identity of this flow."""
+        if self.test_destination:
+            original = self.test_destination
+        elif self.use_pf:
+            original = pf_original_destination(local, client.getsockname())
+        else:
+            raise ValueError("No destination lookup configured")
+        return original, *self.owner_lookup(local)
+
     def handle_client(self, client, local):
         remote = None
         with self.stats_lock:
@@ -400,14 +413,7 @@ class Bridge:
             self.flows = [item for item in self.flows if item["active"] or item in self.flows[-16:]]
         stage = "destination_lookup"
         try:
-            if self.test_destination:
-                original = self.test_destination
-            elif self.use_pf:
-                original = pf_original_destination(local, client.getsockname())
-            else:
-                return
-            stage = "process_attribution"
-            pid, identity = self.owner_lookup(local)
+            original, pid, identity = self.lookup_flow(client, local)
             with self.stats_lock:
                 flow.update(pid=pid, original=f"{original[0]}:{original[1]}")
             if pid and identity:

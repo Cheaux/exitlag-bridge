@@ -8,8 +8,9 @@ Earlier versions supported World of Warcraft Classic Era gameplay on both platfo
 > **Linux testing for ExitLag 5.25.0**
 >
 > Bridge 0.4.1 passed startup and isolated TCP/UDP checks in Arch Linux and
-> Ubuntu VMs. Live Linux game routing remains untested with this version.
-> [VM test results](docs/compatibility.md#exitlag-5250-source-build)
+> Ubuntu VMs. On Arch Linux the [optional WoW Forever adapter](docs/linux.md#wow-forever-on-linux)
+> relayed two live TCP connections during gameplay.
+> [Test details and limits](docs/compatibility.md#exitlag-5250-source-build)
 
 [Project website](https://cheaux.github.io/exitlag-bridge/) ·
 [Get the current build](#install-exitlag-bridge-on-linux-or-mac) ·
@@ -86,7 +87,7 @@ ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
 | World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
-| World of Warcraft Forever | Linux, ExitLag 5.25.0 | Untested | Live game routing still needs a test on a physical Linux PC. |
+| World of Warcraft Forever | Arch Linux, ExitLag 5.25.0 | In-world TCP verified | The optional Wine socket adapter carried two simultaneous TCP connections. Standard routing disconnected during testing. |
 | World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The [optional TCP setting](macos/README.md#try-tcp-for-wow-forever) produced two in-world relays, including after a reconnect. UDP stays direct. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |

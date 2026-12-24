@@ -15,7 +15,7 @@ from auto_common import publish, read_private, runtime_for, valid_request
 from bridge import Bridge, load_identities, write_token
 from pf_plan import make_rules
 from wine_socket import ReloadingWineSocketAdapter
-from wow_sockets import TARGETS, outside_ranges, public_peer
+from wow_sockets import TARGETS, outside_ranges, public_peer, recent_servers
 
 UID = os.getuid()
 USER_HOME = Path.home()
@@ -152,9 +152,7 @@ class GameServers:
                 current = extra_game_servers(resolver, uid)
             except (OSError, ValueError, subprocess.SubprocessError):
                 current = set()
-            self.last_seen.update((ip, now) for ip in current)
-            latest = sorted(self.last_seen.items(), key=lambda pair: (-pair[1], pair[0]))
-            self.last_seen = {ip: stamp for ip, stamp in latest[:16] if now - stamp < 1800}
+            self.last_seen = recent_servers(self.last_seen, current, now)
         return TARGETS + [ip + '/32:3724' for ip in sorted(self.last_seen)]
 
 

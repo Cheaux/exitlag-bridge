@@ -64,8 +64,9 @@ Wine prefix. See [Mac compatibility and diagnostics](../macos/README.md).
 The [Linux installation guide](../docs/linux.md) covers desktop requirements,
 the polkit prompt, game mappings, upgrades and removal. Arch and Ubuntu use the
 same portable x86_64 package. The 0.4.1 build started in Ubuntu and Arch VMs.
-Live Linux game routing with this version remains untested.
-[VM test results](../docs/compatibility.md#exitlag-5250-source-build)
+The [optional WoW Forever mode](../docs/linux.md#wow-forever-on-linux) also
+carried two TCP connections during live gameplay on Arch Linux.
+[Test results](../docs/compatibility.md#exitlag-5250-source-build)
 
 ### Optional Ubuntu package
 
