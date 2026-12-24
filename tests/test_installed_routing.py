@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ import time
 root = Path(sys.argv[1]).resolve(strict=True)
 uid = os.getuid()
 assert uid >= 1000 and os.geteuid() != 0
+sys.path.insert(0, str(root / 'installers/linux'))
+from forever import connect_helper
 
 
 def nft(*args):
@@ -35,7 +38,10 @@ def wait_ready(child):
     raise AssertionError('Installed routing helper did not become ready')
 
 
+if [name for _, name in socket.if_nameindex()] != ['lo']:
+    raise SystemExit('This test requires an isolated network namespace with only loopback')
 assert nft('list', 'table', 'inet', 'exitlag').returncode != 0, 'Test requires an empty disposable namespace'
+subprocess.run(['sudo', '-n', 'ip', 'link', 'set', 'lo', 'up'], check=True)
 with tempfile.TemporaryDirectory(prefix='installed helper ') as temporary:
     base = Path(temporary)
     mapping = base / 'games.map'; mapping.write_text('/usr/bin/sleep\tC:\\Games\\sleep.exe\n'); mapping.chmod(0o600)
@@ -48,6 +54,8 @@ with tempfile.TemporaryDirectory(prefix='installed helper ') as temporary:
         child = subprocess.Popen(command, stdout=diagnostics, stderr=diagnostics)
         try:
             wait_ready(child)
+            with connect_helper(Path('/run/exitlag-linux/ipc.token')):
+                print('PASS installed helper ownership and handshake')
             if reason == 'lease_removed': lease.unlink()
             elif reason == 'lease_expired': os.utime(lease, (time.time() - 20, time.time() - 20))
             else: parent.terminate(); parent.wait(timeout=5)

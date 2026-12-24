@@ -1,4 +1,5 @@
 """Offline tests for the Linux handoff to the Mac Wine socket adapter."""
+import io
 import json
 import os
 from pathlib import Path
@@ -285,6 +286,29 @@ class GameIdentity(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
+    def test_pending_tcp_row_without_an_inode_is_not_an_accepted_socket(self):
+        local, remote = ('127.0.0.1', 9000), ('127.0.0.1', 9001)
+        for owner, inode, expected in [('0', '0', None), ('1000', '123', None), ('0', '123', '123')]:
+            row = f'1: 0100007F:2328 0100007F:2329 01 0:0 0:0 0 {owner} 0 {inode}\n'
+            with self.subTest(owner=owner, inode=inode), \
+                    mock.patch.object(Path, 'open', side_effect=lambda: io.StringIO(row)):
+                self.assertEqual(f.socket_inode(local, remote, uid=0), expected)
+
+    def test_unaccepted_helper_times_out_before_reading_the_key(self):
+        with mock.patch.object(f.socket, 'create_connection') as connect, \
+                mock.patch.object(f, 'socket_inode', side_effect=['123', None]) as inode, \
+                mock.patch.object(f.time, 'monotonic', side_effect=[0, 2]), \
+                mock.patch.object(f, 'read_file') as read:
+            local = ('127.0.0.1', 9001)
+            connect.return_value.getsockname.return_value = local
+            with self.assertRaisesRegex(OSError, 'administrator helper'):
+                f.connect_helper(None)
+            self.assertEqual(inode.call_args_list, [
+                mock.call(f.HELPER, ('0.0.0.0', 0), state='0A', uid=0),
+                mock.call(f.HELPER, local, uid=0)])
+            read.assert_not_called()
+            connect.return_value.close.assert_called_once_with()
+
     def test_no_game_heartbeat_direct_and_private_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)

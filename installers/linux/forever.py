@@ -224,17 +224,18 @@ class Game:
             return False
 
 
-def socket_inode(local, remote, state='01'):
-    """Find only this user's exact game socket, including IPv4-mapped TCP."""
+def socket_inode(local, remote, state='01', *, uid=None):
+    """Match both endpoints, state and owner of a socket with a real inode."""
     def endpoint(pair):
         return '%08X:%04X' % (struct.unpack('<I', socket.inet_aton(pair[0]))[0], pair[1])
     source, dest = endpoint(local), endpoint(remote)
+    owner = str(os.getuid() if uid is None else uid)
     for family, prefix in (('tcp', ''), ('tcp6', '0000000000000000FFFF0000')):
         try:
             with (Path('/proc/net') / family).open() as table:
                 for row in map(str.split, table):
                     if (len(row) > 9 and row[1] == prefix + source and row[2] == prefix + dest
-                            and row[3] == state and row[7] == str(os.getuid()) and row[9] != '0'):
+                            and row[3] == state and row[7] == owner and row[9] != '0'):
                         return row[9]
         except OSError:
             continue
@@ -375,12 +376,15 @@ def connect_helper(token_file):
     # A different local process must never receive the session secret.
     sock = socket.create_connection(HELPER, timeout=2)
     try:
-        local = '0100007F:%04X' % sock.getsockname()[1]
-        with Path('/proc/net/tcp').open() as table:
-            if not any(row[1] == '0100007F:%04X' % HELPER[1] and row[2] == local
-                       and row[3] == '01' and row[7] == '0'
-                       for row in map(str.split, table) if len(row) > 8):
+        # Some kernels report UID 0 and inode 0 before accept(). Require
+        # both a root-owned listener and the accepted socket for this tuple.
+        if not socket_inode(HELPER, ('0.0.0.0', 0), state='0A', uid=0):
+            raise OSError('Installed administrator helper is unavailable')
+        deadline = time.monotonic() + 1
+        while not socket_inode(HELPER, sock.getsockname(), uid=0):
+            if time.monotonic() >= deadline:
                 raise OSError('Installed administrator helper is unavailable')
+            time.sleep(.01)
         secret = bytes.fromhex(read_file(token_file, private=True, limit=65).decode('ascii').strip())
         if len(secret) != 32:
             raise ValueError('Invalid helper session file')
