@@ -390,6 +390,16 @@ class Bridge:
                 continue
             threading.Thread(target=self.handle_client, args=(client, local), daemon=True).start()
 
+    def lookup_flow(self, client, local):
+        """Return the kernel destination and the verified identity of this flow."""
+        if self.test_destination:
+            original = self.test_destination
+        elif self.use_pf:
+            original = pf_original_destination(local, client.getsockname())
+        else:
+            raise ValueError("No destination lookup configured")
+        return original, *self.owner_lookup(local)
+
     def handle_client(self, client, local):
         remote = None
         with self.stats_lock:
@@ -400,14 +410,7 @@ class Bridge:
             self.flows = [item for item in self.flows if item["active"] or item in self.flows[-16:]]
         stage = "destination_lookup"
         try:
-            if self.test_destination:
-                original = self.test_destination
-            elif self.use_pf:
-                original = pf_original_destination(local, client.getsockname())
-            else:
-                return
-            stage = "process_attribution"
-            pid, identity = self.owner_lookup(local)
+            original, pid, identity = self.lookup_flow(client, local)
             with self.stats_lock:
                 flow.update(pid=pid, original=f"{original[0]}:{original[1]}")
             if pid and identity:

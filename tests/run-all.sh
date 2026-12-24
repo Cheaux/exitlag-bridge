@@ -68,6 +68,7 @@ if [[ "$tier" == unit || "$tier" == system || "$tier" == live || "$tier" == all 
     run_test "process discovery"      none "$repo_root/tests/discovery-test.sh"
     run_test "identity-map assistant" none "$repo_root/tests/identity-assistant-test.sh"
     run_test "setup simulation"       none "$repo_root/tests/setup-simulation-test.sh"
+    run_test "WoW Forever adapter"   none python3 -I "$repo_root/tests/test_linux_forever.py"
 fi
 
 # ---------------------------------------------------------------- system

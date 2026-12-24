@@ -3,14 +3,14 @@
 Use **Bridge 0.4.1** with the official **ExitLag 5.25.0 x64** Windows client.
 The earlier 0.4.0 alpha installer lacks the new compatibility files.
 
-> The client started in Arch Linux and Ubuntu VMs. Live game routing with
-> this version still needs testing on a physical Linux PC.
+> The client started in Arch Linux and Ubuntu VMs. The optional Forever mode
+> in this checkout also carried two live TCP connections on Arch Linux.
 > [See the test results](compatibility.md#exitlag-5250-source-build).
 
 ## Get Bridge 0.4.1
 
 * **Test build** — Open [Installer validation runs on main](https://github.com/Cheaux/exitlag-bridge/actions/workflows/installer-validation.yml?query=branch%3Amain+event%3Apush).
-  Choose a successful 0.4.1 run from this repository. Under **Artifacts**,
+  Choose the latest successful run from this repository. Under **Artifacts**,
   download `linux-ubuntu-22.04` and unzip it. Open the `releases` folder.
   Use your GitHub account to [download the artifact](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
   This project keeps the artifacts for seven days.
@@ -116,7 +116,8 @@ applications menu.
    before finishing the wizard. If the wizard reports the specific Windows
    NDIS driver warning `0x80004001`, click **OK**. The native helper handles
    routing. Check any other installation error before continuing.
-4. In **Configure games…**, select **Add executable…** for a native game or
+4. For WoW Forever, continue with [the compatibility mode below](#wow-forever-on-linux).
+   For other games, open **Configure games…**. Select **Add executable…** for a native game or
    **Add Wine prefix…** for a Wine or Proton game. Choose the executable that
    owns the connection or the game's own prefix. Enter its Windows executable
    path as recognized by ExitLag and click **Save**. A prefix mapping covers
@@ -124,6 +125,63 @@ applications menu.
 5. Click **Launch ExitLag** and approve the polkit prompt. Select the game
    and apply its route in the official dashboard before starting a new game
    connection. A game listed in the dashboard alone does not prove routing.
+
+## WoW Forever on Linux
+
+The regular **ExitLag Bridge** launcher has an optional compatibility mode
+for WoW Forever. It uses the Mac bridge’s Wine socket companion and requires
+separate Wine prefixes for the game and ExitLag. If the option is missing,
+install a build that includes this change. Older 0.4.1 builds lack the adapter.
+
+1. After [setting up the client](#3-set-up-the-official-client), quit any
+   running bridge session. Open **Configure games** on the ExitLag Bridge
+   menu entry or click **Configure games…** in the setup window.
+2. Check **Use WoW Forever compatibility mode**. Choose the actual
+   `_forever_/Wow.exe`. If prompted, choose the game’s Wine prefix (the
+   directory containing `drive_c`). The launcher reuses an existing Forever
+   mapping or adds the Windows identity
+   `C:\Program Files (x86)\World of Warcraft\_forever_\Wow.exe`. Click **Save**.
+3. To try the two-connection setup, close WoW and click **Use TCP for next
+   launch** in the setup window. This optional step backs up `WTF/Config.wtf`
+   privately and appends `SET useTCP "1"` if absent. WoW may remove it at
+   startup. **Undo TCP** only removes an unchanged pending preference.
+4. Click **Launch ExitLag**, approve the usual system prompt and apply the
+   **World of Warcraft Forever** route in ExitLag. The installed supervisor
+   manages the firewall. The adapter and both Wine programs run as your user.
+5. Launch through Battle.net or reconnect in WoW. Open **ExitLag Bridge**
+   again to see routing status. A two-way connection has sent and received
+   data through ExitLag. Totals also count closed connections.
+
+The adapter checks the exact game and socket before contacting ExitLag.
+It uses the Mac IPv4 ranges on TCP port 3724 and can learn up to 16 extra
+public peers observed on the game’s established sockets for 30 minutes.
+A newly discovered peer can require a reconnect. UDP, IPv6 and other games
+stay direct while this mode is enabled.
+
+To return to normal routing, quit ExitLag Bridge, uncheck the option in
+**Configure games** and save. This keeps all mappings, including the game’s
+prefix. Remove that line too if you no longer want the prefix mapped.
+To change the executable path, uncheck and recheck the option before saving.
+
+### Terminal and source checkout
+
+For a portable install, use the commands below. For a Debian install,
+replace `/usr/local/lib` with `/usr/lib`. Adjust the game path as needed.
+
+```sh
+app=/usr/local/lib/exitlag-bridge/installers/linux/app.py
+game="$HOME/Games/World of Warcraft/_forever_/Wow.exe"
+python3 -I "$app" --forever "$game"
+```
+
+In another terminal run `python3 -I "$app" --forever-status` after setting
+`app` there. To request or undo the one-launch setting while WoW is closed,
+add `--prepare-tcp` or `--undo-tcp` to the launch command.
+
+To use this checkout with an installed 0.4.1 supervisor, run
+`bash installers/linux/build-owner.sh` with Clang, LLVM and LLD installed.
+Use `app=installers/linux/app.py` from the checkout. Packages built from this
+revision already include the ownership check.
 
 ## Optional: minimize to the tray on Hyprland
 

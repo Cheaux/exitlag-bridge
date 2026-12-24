@@ -75,7 +75,8 @@ def install_companion(prefix, destination, binary):
 
 
 class Companion:
-    def __init__(self, identities, native=None, port=51902):
+    def __init__(self, identities, native=None, port=51902, *, resolver=None,
+                 native_pid=None, state=None, binary=None):
         if os.geteuid() == 0:
             raise ValueError("Never run the Wine companion as root")
         candidates = [(source, windows) for source, windows in identities.items()
@@ -88,15 +89,21 @@ class Companion:
         if port != expected_port:
             raise ValueError('Unexpected companion port for this game')
         self.port = port
-        self.resolver = NativeIdentity(identities)
-        count = self.resolver.lib.proc_listallpids(None, 0)
-        pids = (ctypes.c_int * min(max(count + 128, 128), 131072))()
-        count = self.resolver.lib.proc_listallpids(pids, ctypes.sizeof(pids))
-        self.native_pid = next((pid for pid in list(pids)[:max(0, count)]
-                                if pid > 0 and self.resolver.path(pid) == self.native), None)
+        if resolver is None:
+            resolver = NativeIdentity(identities)
+            count = resolver.lib.proc_listallpids(None, 0)
+            pids = (ctypes.c_int * min(max(count + 128, 128), 131072))()
+            count = resolver.lib.proc_listallpids(pids, ctypes.sizeof(pids))
+            native_pid = next((pid for pid in list(pids)[:max(0, count)]
+                               if pid > 0 and resolver.path(pid) == self.native), None)
+        elif not native_pid or resolver.path(native_pid) != self.native:
+            raise ValueError("The selected game has exited")
+        self.resolver = resolver
+        self.native_pid = native_pid
         if not self.native_pid:
             raise ValueError("Open WoW first and reconnect after the routing session starts")
-        self.state = Path.home() / "Library/Application Support/ExitLag Mac Bridge"
+        self.state = state or Path.home() / "Library/Application Support/ExitLag Mac Bridge"
+        self.binary = binary or Path(__file__).resolve().parent / "build/WowClassic.exe"
         self.prefix = self.state / "prefix"
         self.wine = self.state / "runtime/bin/wine"
         if not self.wine.is_file():
@@ -119,7 +126,7 @@ class Companion:
                 time.sleep(.1)
             finally:
                 probe.close()
-        binary = Path(__file__).resolve().parent / "build/WowClassic.exe"
+        binary = self.binary
         parts = self.identity.replace("\\", "/").split("/")
         if parts[0].lower() != "c:" or any(part in ("", ".", "..") for part in parts[1:]):
             raise ValueError("Expected an explicit companion path on C:")

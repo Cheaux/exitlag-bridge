@@ -2,7 +2,8 @@
 
 For **ExitLag 5.25.0 x64**, use the **Bridge 0.4.1 portable archive**.
 The older 0.4.0 alpha download predates this update. The 0.4.1 client started
-in an Arch VM. Live game routing still needs testing on a physical Linux PC.
+in an Arch VM. The [WoW Forever adapter](linux.md#wow-forever-on-linux)
+carried two TCP connections in-world on a physical Arch Linux PC.
 CachyOS users can try the same steps. CachyOS has not been tested separately.
 
 1. [Get the 0.4.1 test build](linux.md#get-bridge-041). The artifact named
@@ -15,5 +16,7 @@ CachyOS users can try the same steps. CachyOS has not been tested separately.
    existing Wine prefix and mappings.
 4. Open **ExitLag Bridge** from your desktop and [set up the official client](linux.md#3-set-up-the-official-client).
    Use the normal desktop user for the bridge and game.
+5. For WoW Forever, enable [compatibility mode](linux.md#wow-forever-on-linux)
+   under **Configure games** in the same launcher.
 
 [Hyprland tray add-on](hyprland-tray.md) · [Removal](linux.md#removal) · [VM checks and earlier Arch gameplay](compatibility.md)

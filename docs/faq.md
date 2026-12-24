@@ -8,8 +8,8 @@ or read the [full installation guide](../installers/README.md).
 ## Does ExitLag work on Linux?
 
 Bridge 0.4.1 passed startup and isolated TCP/UDP checks with ExitLag 5.25.0
-in Arch Linux and Ubuntu VMs. Live Linux game routing remains untested with
-this version.
+in Arch Linux and Ubuntu VMs. The [optional Forever mode](linux.md#wow-forever-on-linux)
+also carried two in-world TCP connections on Arch Linux.
 See the [Linux guide](linux.md) and [test results](compatibility.md).
 
 ## Which version should I use for “Wrong DLL present”?
