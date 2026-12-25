@@ -1,12 +1,8 @@
 # Architecture
 
-This describes the design as it is actually proven to work. It is a freeze of
-the current implementation, not a plan.
-
-The project replaces exactly one thing: the Windows packet-interception backend
-that ExitLag's client talks to. Everything else — login, subscription, relay
-selection, route optimisation, the UI — remains ExitLag's own code, running
-unmodified under Wine.
+The Linux bridge supplies a native packet interception backend for the
+official Windows client. ExitLag handles sign-in, subscriptions, relay
+selection, route optimization and the dashboard.
 
 ## The stack
 
@@ -17,7 +13,11 @@ unmodified under Wine.
                     v
        nfapi.dll compatibility shim   (shim/nfapi/nfapi_stub.cpp)
                     |
-                    |  loopback TCP, 127.0.0.1:51900
+                    |  authenticated loopback TCP, session port
+                    v
+       Linux desktop session          (installers/linux/forever.py, game user)
+                    |
+                    |  authenticated loopback TCP, 127.0.0.1:51900
                     v
        exitlag-netd                   (backend/exitlag-netd.c, runs as root)
                     |
@@ -26,12 +26,30 @@ unmodified under Wine.
        nftables `inet exitlag`        (dedicated table, created and destroyed
                     |                  by this project only)
                     v
-       TCP destination rewrite / UDP take-and-reinject
+       TCP destination rewrite
 ```
 
-The loopback socket is not a stylistic choice: Wine's `ws2_32` has no `AF_UNIX`
-support (`dlls/ws2_32/unixlib.c`), so a Windows-side DLL cannot use a unix
-socket to reach a native helper.
+The packaged Linux launcher uses TCP. It starts an unprivileged session
+between the native helper and the Wine shim. The session passes ordinary
+TCP requests and replies through with the original endpoint IDs and
+addresses. The native helper resolves nested Linux PID lookups. Standalone
+backend tests can connect a shim directly and exercise UDP separately.
+
+### Automatic socket handling
+
+The bridge checks the running user's Wine processes for a live
+`_forever_/Wow.exe`. It verifies the loader, command image, working directory
+and private Wine prefix. Only eligible IPv4 TCP connections on port 3724
+can enter the session's loopback listener. It checks the original destination,
+source tuple, UID, socket inode and game ownership. For a server-owned socket
+the same Wine prefix must confirm the owner. Destination matching alone
+never supplies a game identity.
+
+For a verified game the adapter reserves a Wine socket before requesting
+a route. When ExitLag selects its local relay, the adapter uses that same
+socket so the source address and port match the callback. An unchanged
+decision connects directly to the original destination. The adapter stops
+when the game closes. It never chooses a route or edits game preferences.
 
 ## Control plane vs data plane
 
@@ -67,16 +85,16 @@ A redirected connection goes like this:
 1. `output_queue` (filter hook, priority -150) queues **only** the first SYN of
    a new outbound TCP connection. Loopback is skipped, and `ct status dnat` is
    skipped so an already-redirected flow is never re-examined.
-2. The helper attributes the socket to a PID, then calls the shim.
+2. The helper attributes the socket to a PID. For ordinary desktop traffic,
+   the session passes the request to the shim.
 3. The shim runs ExitLag's `tcpConnectRequest` callback. ExitLag either leaves
    the address alone or rewrites it to one of its local proxy endpoints and sets
    `filteringFlag` to `0x210` (redirect).
 4. On a complete address+port mutation, the helper installs one exact element
    into the family's map — `tcp_redirect_v4` or `tcp_redirect_v6` — keyed by the
-   full 4-tuple, with a 10-second timeout. The target is validated per family
-   before anything is armed (not unspecified, not multicast, not loopback), and
-   a mutation the validator rejects arms nothing rather than arming something
-   approximate.
+   full 4-tuple, with a 10-second timeout. The installed helper accepts
+   valid, changed loopback targets of the same address family with a
+   nonzero port. A failed check leaves the connection direct.
 5. The SYN is ACCEPTed and continues to `output_nat` (nat hook, dstnat
    priority), where the map performs the DNAT. Conntrack carries the translation
    for the rest of the connection, so the steady-state data path is untouched.
@@ -136,9 +154,10 @@ Three source forms, each matching a different attribution case:
 |---|---|---|
 | absolute host path | canonical `/proc/<pid>/exe` | native Linux game |
 | exact `.exe` argv token | one whole argv entry | a process that owns its own socket |
-| `wineprefix:<dir>` | `WINEPREFIX` from `/proc/<pid>/environ` | **required** for Wine and Proton |
+| `wineprefix:<dir>` | `WINEPREFIX` from `/proc/<pid>/environ` | manual translation for an entire dedicated Wine or Proton prefix |
 
-Loading a map enables **strict mode**, which disables the fallback argv scan.
+The desktop supervisor always loads a private map. A zero-byte file enables
+**strict mode** without translations. Strict mode disables the fallback argv scan.
 Without that, any process could impersonate a configured game by putting the
 path in its own command line. In strict mode an unmapped process keeps its
 genuine executable and therefore fails open, unrouted.

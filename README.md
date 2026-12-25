@@ -8,8 +8,9 @@ Earlier versions supported World of Warcraft Classic Era gameplay on both platfo
 > **Linux testing for ExitLag 5.25.0**
 >
 > Bridge 0.4.1 passed startup and isolated TCP/UDP checks in Arch Linux and
-> Ubuntu VMs. On Arch Linux the [optional WoW Forever adapter](docs/linux.md#wow-forever-on-linux)
-> relayed two live TCP connections during gameplay.
+> Ubuntu VMs. An earlier Arch Linux play session confirmed two live TCP
+> connections through ExitLag. The new automatic game detection has passed
+> local tests and still needs a live gameplay check.
 > [Test details and limits](docs/compatibility.md#exitlag-5250-source-build)
 
 [Project website](https://cheaux.github.io/exitlag-bridge/) ·
@@ -26,17 +27,18 @@ Earlier versions supported World of Warcraft Classic Era gameplay on both platfo
 ## Install ExitLag Bridge on Linux or Mac
 
 For the official **ExitLag 5.25.0 x64** client, use the
-[Linux v0.4.1-alpha.3 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.3) or build the Mac installer from `main`.
+[Linux v0.4.1-alpha.4 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.4) or build the Mac installer from `main`.
 
 | Platform | Get Bridge 0.4.1 | Requirements |
 |---|---|---|
-| Linux x86_64 | [Portable archive](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.3/exitlag-bridge-0.4.1-linux-x86_64.tar.gz) · [Ubuntu package](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.3/exitlag-bridge_0.4.1-1_amd64.deb) · [Linux setup guide](docs/linux.md) | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
+| Linux x86_64 | [Portable archive](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.4/exitlag-bridge-0.4.1-linux-x86_64.tar.gz) · [Ubuntu package](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.4/exitlag-bridge_0.4.1-2_amd64.deb) · [Linux setup guide](docs/linux.md) | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
 | Apple Silicon Mac | [Build and install the Mac package](installers/README.md#macos). | macOS 15+, Rosetta and a supported WoW installation. Routing covers IPv4 TCP only. |
 
-On Linux, open **ExitLag**. The single shortcut starts the bridge with
-standard routing. Choose your games in **Configure games…**. WoW Forever
-compatibility mode is optional and off by default. Once configured, open
-**ExitLag** again while it runs to change settings or quit.
+On Linux, open **ExitLag**. The single shortcut starts the bridge and the
+official client together. **Choose your game and apply its route in the
+ExitLag dashboard**, then start the game or reconnect. You can open the
+dashboard with no game list. Reopen **ExitLag** during a session for status,
+[advanced mappings](docs/linux.md#advanced-mappings) or **Quit ExitLag**.
 On Mac, open **ExitLag Bridge**.
 
 On first use, the launcher shows **Download from ExitLag** and **Choose installer…**.
@@ -93,7 +95,7 @@ ExitLag 5.24.2 showed “Wrong DLL present” under Wine on Linux and macOS.
 | World of Warcraft Classic Era | **Arch Linux, x86_64** | Working — maintainer verified | Real gameplay on Arch Linux with the original bridge. |
 | World of Warcraft Classic Era | macOS / Apple Silicon | Working | Stable gameplay and bidirectional world-server traffic through ExitLag. |
 | World of Warcraft Forever | Linux and macOS (Apple Silicon) | Working on earlier versions | The maintainer played on both platforms before ExitLag 5.24.2. |
-| World of Warcraft Forever | Arch Linux, ExitLag 5.25.0 | In-world TCP verified | The optional Wine socket adapter carried two simultaneous TCP connections. Standard routing disconnected during testing. |
+| World of Warcraft Forever | Arch Linux, ExitLag 5.25.0 | In-world TCP verified | The Wine socket adapter carried two simultaneous TCP connections in an earlier test with a one-launch TCP preference. |
 | World of Warcraft Forever | macOS (Apple Silicon), ExitLag 5.25.0 | Partial | The [optional TCP setting](macos/README.md#try-tcp-for-wow-forever) produced two in-world relays, including after a reconnect. UDP stays direct. |
 | Minecraft Java Edition | Native Linux | Unstable | Traffic was relayed, but sessions disconnected; not considered working gameplay. |
 | Dota 2 | Native Linux | Detection only | Game/UDP traffic recognized; relay steering was not established. |
@@ -204,9 +206,12 @@ bypass` is a kernel-level fail-open, not application logic).
 
 ## Routing games outside ExitLag's own prefix
 
-By default only games inside ExitLag's Wine prefix are recognised, because that
-is all the client can see. To route anything else, map a real process to a game
-identity ExitLag knows:
+In the packaged Linux app, select your game in ExitLag. The bridge recognizes
+[eligible WoW Forever connections](docs/linux.md#wow-forever-on-linux)
+automatically. If ExitLag cannot identify another game, use
+[Advanced mappings](docs/linux.md#advanced-mappings).
+
+For a standalone developer run, supply the native helper with a mapping file.
 
 ```sh
 sudo env EXITLAG_IDENTITY_MAP=/path/to/games.map \
@@ -227,16 +232,11 @@ wineprefix:/home/user/prefixes/mygame	C:\Games\Supported Game\Game.exe
 wineprefix:/home/user/.local/share/Steam/steamapps/compatdata/12345/pfx	C:\Games\Supported Game\Game.exe
 ```
 
-Matching is exact — no fuzzy or partial matching anywhere — and a malformed map
-stops the backend from starting rather than loading half of it.
+Matching is exact. A malformed map stops the backend from starting.
 
-Two things to know:
-
-- **Wine and Proton games need the `wineprefix:` form.** They do not own their
-  own socket: when attribution happens it belongs to that prefix's `wineserver`,
-  and every `wineserver` looks identical. The prefix is what distinguishes them.
-  That makes it exactly right for Proton, where each title has its own prefix,
-  and too coarse for one hand-made prefix shared by several games.
+- **Use a dedicated prefix for manual Wine or Proton mappings.** A socket
+  can belong to the prefix's `wineserver` when the connection starts. A
+  `wineprefix:` mapping applies to every program in the same prefix.
 - **Loading a map makes matching strict for everything**, including games inside
   ExitLag's own prefix. Anything unmapped keeps its real identity and is not
   routed. Without this, any process could impersonate a game by putting the
