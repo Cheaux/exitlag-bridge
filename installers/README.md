@@ -1,7 +1,7 @@
 # Install ExitLag Bridge
 
 For the official **ExitLag 5.25.0 x64** client, choose **Bridge 0.4.1**.
-Linux installers are available in [v0.4.1-alpha.2](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2).
+Linux installers are available in [v0.4.1-alpha.3](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.3).
 Build the Mac package from source for this client version.
 
 | System | Get started |
@@ -71,7 +71,7 @@ carried two TCP connections during live gameplay on Arch Linux.
 ### Optional Ubuntu package
 
 Use [the Debian package instructions](../docs/linux.md#ubuntu) to install
-`exitlag-bridge_0.4.1_amd64.deb` through APT. The package accepts `pkexec`
+`exitlag-bridge_0.4.1-1_amd64.deb` through APT. The package accepts `pkexec`
 or `policykit-1` on older systems. Choose one installation method at a time.
 [Switching methods](../docs/linux.md#upgrading-an-existing-installation)
 preserves the existing Wine prefix.
@@ -104,7 +104,13 @@ Both paths use the same user scope and rules.
 
 ### Launch and removal
 
-Open **ExitLag Bridge** as the game user. The polkit prompt authorizes a
+Open **ExitLag** as the game user. The launcher shows setup on first use.
+After setup, the same shortcut starts the bridge and official client directly.
+Standard routing is the default. Reopen **ExitLag** during a session for
+**Configure games…** and **Quit ExitLag**. See [launcher controls](../docs/linux.md#launcher-controls)
+for client repairs and game settings before launch.
+
+The polkit prompt authorizes a
 root-owned supervisor that starts the installed backend, reads game mappings
 and limits nftables rules to that user. It stops when the launcher exits or
 its six-second lease expires. The official client runs as the desktop user.

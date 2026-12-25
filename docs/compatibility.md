@@ -8,9 +8,10 @@ reports, automated tests and observed game connections distinct.
 The 0.4.1 source build checks the official x64 executable against SHA-256
 `fae78b8b0cefce21843442ef5855ef40ddafd00d0b6a2f586ec7009703f5f217`.
 It selects matching compatibility components for Wine 11.17 and leaves the
-official executable unchanged. The [Linux v0.4.1-alpha.2 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2)
-includes these files and the optional WoW Forever adapter.
-[Release checks and hashes](releases/v0.4.1-alpha.2-validation.json)
+official executable unchanged. The [Linux v0.4.1-alpha.3 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.3)
+includes these files, a single **ExitLag** launcher and the optional WoW
+Forever adapter. New installations use standard routing by default.
+[Release checks and hashes](releases/v0.4.1-alpha.3-validation.json)
 
 An Arch Linux test on December 24, 2026 used the 0.4.1 helper with the
 [optional Forever adapter](linux.md#wow-forever-on-linux) from this checkout.
@@ -97,8 +98,11 @@ cover clean Wine/WMI setup, installed first-run UI, ownership checks, UID-scoped
 routing startup, removed/expired leases, parent-exit cleanup and account-preserving
 removal. CI uses no official client or account.
 
-For [v0.4.1-alpha.2](https://github.com/Cheaux/exitlag-bridge/actions/runs/51676764137), each Ubuntu runner tested its own build.
-The published installers come from the Ubuntu 22.04 runner.
+For [v0.4.1-alpha.3](https://github.com/Cheaux/exitlag-bridge/actions/runs/51841607744), each Ubuntu runner checked both packages for one desktop entry and
+tested the setup and configured windows under Xvfb. The configured launch
+test simulates polkit and the official client, and checks that the setup
+window stays hidden. The published installers come from the Ubuntu 22.04
+runner. The live gameplay evidence above is from the earlier adapter test.
 
 The earlier v0.4.0-alpha.2 portable archive passed checks on both Ubuntu
 versions and in Arch userspace in a disposable Docker container. The Arch
