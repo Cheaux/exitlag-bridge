@@ -124,7 +124,7 @@ jobs:
       - name: Install the Debian package and exercise first-run UI
         run: |
           dpkg-deb -f build/releases/*.deb Depends | grep -Fq 'pkexec | policykit-1'
-          dpkg --compare-versions "$(dpkg-deb -f build/releases/*.deb Version)" gt 0.4.1
+          dpkg --compare-versions "$(dpkg-deb -f build/releases/*.deb Version)" gt 0.4.1-1
           sudo apt-get install -y ./build/releases/*.deb
           xvfb-run -a /usr/bin/python3 tests/test_desktop_ui.py /usr/lib/exitlag-bridge
       - name: Verify installed routing lifecycle in an isolated network namespace

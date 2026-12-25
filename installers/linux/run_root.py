@@ -41,8 +41,10 @@ def read_map(path, uid):
         if not source.startswith('/') or len(line) > 4096:
             raise ValueError('Mappings require absolute game paths')
         count += 1
-    if not count or count > 128:
-        raise ValueError('Configure between 1 and 128 games before enabling routing')
+    # A zero-byte map explicitly requests strict identity checks with no
+    # user translations. Never omit --identity-map in this case.
+    if (data and not count) or count > 128:
+        raise ValueError('Leave mappings empty or configure up to 128 games')
     return data
 
 

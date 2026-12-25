@@ -47,6 +47,9 @@ with tempfile.TemporaryDirectory(prefix='installed helper ') as temporary:
     mapping = base / 'games.map'; mapping.write_text('/usr/bin/sleep\tC:\\Games\\sleep.exe\n'); mapping.chmod(0o600)
     lease = base / 'session.lease'
     for reason in ('lease_removed', 'lease_expired', 'parent_exited'):
+        if reason == 'parent_exited':
+            # Fresh dashboard installs have no manual game translations.
+            mapping.write_bytes(b'')
         parent = subprocess.Popen(['/usr/bin/sleep', '60'])
         lease.write_text('run\n'); lease.chmod(0o600)
         command = ['sudo', '-n', 'env', 'SUDO_UID=' + str(uid), '/usr/bin/python3', '-I', str(root / 'installers/linux/run_root.py'), '--uid', str(uid), '--parent', str(parent.pid), '--map', str(mapping), '--lease', str(lease)]
