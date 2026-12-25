@@ -113,6 +113,8 @@ class Setup:
             env.update(QSG_RHI_BACKEND='vulkan', QSG_RENDER_LOOP='basic')
         else:
             env['QSG_RHI_BACKEND'] = 'opengl'
+            # The host package owns the only menu entry, including during Wine updates.
+            env['WINEDLLOVERRIDES'] += ';winemenubuilder.exe='
         env.pop('WINELOADER', None)
         env.pop('WINEDLLPATH', None)
         # Wine services can inherit the installer's pipe descriptors and stay

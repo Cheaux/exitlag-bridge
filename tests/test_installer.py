@@ -142,6 +142,16 @@ class Lifecycle(unittest.TestCase):
                 with self.assertRaises(ValueError):core.Setup(base/'state',payloads,host='linux').run(installer)
                 network.assert_not_called(); wine.assert_not_called()
 
+    def test_only_linux_suppresses_wine_menu_shortcuts(self):
+        with tempfile.TemporaryDirectory() as t:
+            base, payloads, _, _ = self.fixture(t)
+            for host in ('linux', 'darwin'):
+                setup = core.Setup(base / host, payloads, host=host)
+                code = 'import os; print(os.environ["WINEDLLOVERRIDES"])'
+                result = setup.command([sys.executable, '-c', code], capture=True)
+                self.assertIn(b'mscoree,mshtml=', result)
+                self.assertEqual(b'winemenubuilder.exe=' in result, host == 'linux')
+
     def test_vendor_background_service_cannot_hold_setup_output_open(self):
         with tempfile.TemporaryDirectory() as t:
             base,payloads,archive,installer=self.fixture(t)
