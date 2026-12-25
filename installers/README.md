@@ -1,7 +1,7 @@
 # Install ExitLag Bridge
 
 For the official **ExitLag 5.25.0 x64** client, choose **Bridge 0.4.1**.
-Linux installers are available in [v0.4.1-alpha.3](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.3).
+Linux installers are available in [v0.4.1-alpha.4](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.4).
 Build the Mac package from source for this client version.
 
 | System | Get started |
@@ -62,16 +62,15 @@ Wine prefix. See [Mac compatibility and diagnostics](../macos/README.md).
 ## Linux
 
 The [Linux installation guide](../docs/linux.md) covers desktop requirements,
-the polkit prompt, game mappings, upgrades and removal. Arch and Ubuntu use the
-same portable x86_64 package. The 0.4.1 build started in Ubuntu and Arch VMs.
-The [optional WoW Forever mode](../docs/linux.md#wow-forever-on-linux) also
-carried two TCP connections during live gameplay on Arch Linux.
+the polkit prompt, game selection, advanced mappings, upgrades and removal.
+Arch and Ubuntu use the same portable x86_64 package. The 0.4.1 build started
+in Ubuntu and Arch VMs.
 [Test results](../docs/compatibility.md#exitlag-5250-source-build)
 
 ### Optional Ubuntu package
 
 Use [the Debian package instructions](../docs/linux.md#ubuntu) to install
-`exitlag-bridge_0.4.1-1_amd64.deb` through APT. The package accepts `pkexec`
+`exitlag-bridge_0.4.1-2_amd64.deb` through APT. The package accepts `pkexec`
 or `policykit-1` on older systems. Choose one installation method at a time.
 [Switching methods](../docs/linux.md#upgrading-an-existing-installation)
 preserves the existing Wine prefix.
@@ -106,9 +105,10 @@ Both paths use the same user scope and rules.
 
 Open **ExitLag** as the game user. The launcher shows setup on first use.
 After setup, the same shortcut starts the bridge and official client directly.
-Standard routing is the default. Reopen **ExitLag** during a session for
-**Configure games…** and **Quit ExitLag**. See [launcher controls](../docs/linux.md#launcher-controls)
-for client repairs and game settings before launch.
+Choose your game and apply its route in the ExitLag dashboard. Start the
+game or reconnect. Reopen **ExitLag** for status, **Advanced mappings…**
+or **Quit ExitLag**. See [launcher controls](../docs/linux.md#launcher-controls)
+for client repairs.
 
 The polkit prompt authorizes a
 root-owned supervisor that starts the installed backend, reads game mappings

@@ -5,8 +5,9 @@ Wine/Proton prefix, to the Windows game identity recognized by the official
 ExitLag client. Mappings are exact; an unmapped process keeps its ordinary
 identity. Never use a process name or dashboard entry alone as routing evidence.
 
-Configure mappings in the desktop launcher's **Configure games** screen. See
-[installer instructions](../installers/README.md) and
+Choose games and apply their routes in ExitLag. If the client cannot identify
+a game, use [Advanced mappings](linux.md#advanced-mappings) in the Linux
+launcher. See the [installer instructions](../installers/README.md) and
 [architecture](architecture.md) for the runtime and privilege boundaries.
 
 A prefix mapping covers its whole prefix. Separate prefixes are preferable when

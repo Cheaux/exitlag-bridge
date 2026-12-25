@@ -8,18 +8,18 @@ or read the [full installation guide](../installers/README.md).
 ## Does ExitLag work on Linux?
 
 Bridge 0.4.1 passed startup and isolated TCP/UDP checks with ExitLag 5.25.0
-in Arch Linux and Ubuntu VMs. The [optional Forever mode](linux.md#wow-forever-on-linux)
-also carried two in-world TCP connections on Arch Linux.
+in Arch Linux and Ubuntu VMs. An earlier Arch Linux game session carried
+two simultaneous TCP connections through the Wine socket adapter.
 See the [Linux guide](linux.md) and [test results](compatibility.md).
 
 ## Why is there only one ExitLag shortcut on Linux?
 
 **ExitLag** starts the bridge and the official Windows client together. After
 first-time setup, the normal shortcut skips the installer. The system may
-still ask you to authorize routing. Reopen **ExitLag** during a session for
-**Configure games…** or **Quit ExitLag**. Standard routing works independently
-of WoW Forever mode, which is off by default. See [launcher controls](linux.md#launcher-controls)
-for settings and client repairs.
+still ask you to authorize routing. Choose the game and apply its route in
+ExitLag, then start the game or reconnect. Reopen **ExitLag** during a session
+to check status, edit **Advanced mappings…** or **Quit ExitLag**.
+See [launcher controls](linux.md#launcher-controls) for client repairs.
 
 ## Which version should I use for “Wrong DLL present”?
 
@@ -102,9 +102,10 @@ client run as the ordinary user.
 
 ## Can it route native Linux, Wine and Proton games?
 
-Linux supports mappings from a real native executable or a Wine/Proton prefix to
-the Windows game identity recognized by ExitLag. Use **Configure games** in the
-app. Mapping a prefix covers that entire prefix, so use separate game prefixes.
+Choose the game in ExitLag first. If ExitLag cannot recognize it, use
+[advanced mappings](linux.md#advanced-mappings) to associate a native
+executable or a dedicated Wine or Proton prefix with its Windows identity.
+A prefix mapping covers every app in that prefix.
 Detection in the dashboard alone does not prove working relay traffic. Consult
 the [tested-games table](compatibility.md) before assuming support.
 

@@ -1,0 +1,44 @@
+{
+  "release": "v0.4.1-alpha.4",
+  "status": "experimental",
+  "release_url": "https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.4",
+  "source_commit": "5e5ad509056797b5e644c34de838bc2e812aaed8",
+  "ci_url": "https://github.com/Cheaux/exitlag-bridge/actions/runs/51845480666",
+  "source_privacy_ci_url": "https://github.com/Cheaux/exitlag-bridge/actions/runs/51845480630",
+  "linux_build": "linux-ubuntu-22.04",
+  "ci_artifact_sha256": "246db606d517aabe9aaf7b92853d9fac9098ed5df536f86a843aab43369bb850",
+  "installer_validation": {
+    "ubuntu-22.04": "passed",
+    "ubuntu-24.04": "passed"
+  },
+  "release_checks": {
+    "installer_checksums_match_ci": true,
+    "matching_program_files_per_installer": 62,
+    "desktop_entries_per_installer": 1,
+    "desktop_name": "ExitLag",
+    "desktop_actions": 0,
+    "game_selection": "Official ExitLag dashboard",
+    "separate_game_mode": false,
+    "manual_mappings_required_to_launch": false,
+    "empty_strict_map_verified": true,
+    "game_preferences_written_on_start": false,
+    "configured_launch_setup_window_mapped": false,
+    "fresh_install_verified": true,
+    "upgrade_verified_from": "v0.4.1-alpha.3",
+    "upgrade_test_scope": "Isolated filesystems, portable script and dpkg without dependency resolution. Preserved fixture mappings and Wine data.",
+    "configured_launch_test_scope": "Xvfb, simulated authorization and client, missing maps and stale game preferences. No live game or account.",
+    "routing_test_scope": "Process fixtures, loopback TCP, simultaneous game handling, direct and relay decisions, native helper self-test with a strict empty map.",
+    "live_gameplay_tested_on_this_release": false,
+    "bridge_source_matches_commit": true,
+    "wine_source_matches_ci": true,
+    "public_downloads_match_uploaded_files": true,
+    "official_client_bundled": false
+  },
+  "sha256": {
+    "SHA256SUMS": "b52a00bad927a7864f344539e1a028624e97942fb3caca0e9c0b8856fbda3ca6",
+    "exitlag-bridge-0.4.1-alpha.4-source.zip": "fdff61c78e5da3fa13e2af4a8bbfbc52a1ed080277a0e40b0097b1c82fc48ec5",
+    "exitlag-bridge-0.4.1-linux-x86_64.tar.gz": "422815556fd79b9b3f9c57175c992f9bed05afa4e892aa87429b18875065207f",
+    "exitlag-bridge-wine-source.tar.gz": "ed1a76d72ac2dc3b28a91489b3cd2875be5aa3a053b9bb6f8a72e276393afc05",
+    "exitlag-bridge_0.4.1-2_amd64.deb": "1372d85f3bfe68b7fdf0777290330587433b24e8aed944da72d248914c4debac"
+  }
+}
