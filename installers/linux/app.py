@@ -10,6 +10,7 @@ import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -22,9 +23,11 @@ sys.path.insert(0, str(ROOT / 'installers/linux'))
 from bridge_setup.core import Setup, default_state, find_client
 from bridge_setup.client_compat import install_client_compat
 from bridge_setup.util import State, private_json, read_private
-import forever as wow
+from run_root import read_map
+import forever as routing
 
 ROUTING_TOKEN = Path('/run/exitlag-linux/ipc.token')
+INSTALLED = (Path('/usr/local/lib/exitlag-bridge'), Path('/usr/lib/exitlag-bridge'))
 
 
 def starttime(pid):
@@ -54,18 +57,40 @@ def wine_env(state):
     return env
 
 
+def manual_mappings(state):
+    try:
+        text = read_map(state / 'games.map', os.getuid())
+    except FileNotFoundError:
+        return ''
+    entries = []
+    for line in text.splitlines():
+        source, _, target = line.partition('\t')
+        if source.startswith('wineprefix:') and target.casefold() == routing.IDENTITY.casefold():
+            continue
+        entries.append(line)
+    if not any(s.strip() and not s.lstrip().startswith('#') for s in entries):
+        return ''
+    return '\n'.join(entries) + '\n'
+
+
+def write_mappings(path, text):
+    # An empty, explicitly supplied map keeps the helper in strict mode.
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:
+        temporary = Path(tmp.name)
+        try:
+            tmp.write(text)
+            tmp.flush()
+            read_map(temporary, os.getuid())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 class Desktop:
-    def __init__(self, manage=False, forever=None, setup=False):
+    def __init__(self, manage=False, setup=False):
         if os.geteuid() == 0:
             raise SystemExit('Open ExitLag from your desktop as the game user')
         self.state = default_state()
-        self.forever = forever
-        self.preference_error = False
-        if self.forever is None:
-            try:
-                self.forever = wow.saved_game(self.state)
-            except (OSError, ValueError):
-                self.preference_error = True
         self.adapter = None
         self.window = tk.Tk()
         # Keep a configured launch invisible, even while polkit is waiting.
@@ -95,18 +120,12 @@ class Desktop:
             ttk.Button(buttons, text='Download from ExitLag', command=lambda: webbrowser.open('https://www.exitlag.com/download')).pack(side='left', padx=(0, 8))
             self.choose = ttk.Button(buttons, text='Choose installer…', command=self.install); self.choose.pack(side='left')
         else:
-            self.message.set('Configure your games or launch ExitLag.')
+            self.message.set('Choose your game and apply its route in the ExitLag dashboard.')
         bottom = ttk.Frame(box); bottom.pack(anchor='w', pady=8)
-        ttk.Button(bottom, text='Configure games…', command=self.games).pack(side='left', padx=(0, 8))
         self.launch_button = ttk.Button(bottom, text='Launch ExitLag', command=self.launch)
         self.launch_button.pack(side='left', padx=(0, 8))
+        ttk.Button(bottom, text='Advanced mappings…', command=self.games).pack(side='left', padx=(0, 8))
         ttk.Button(bottom, text='Close', command=self.close).pack(side='left')
-        self.tcp = ttk.Frame(box)
-        ttk.Label(self.tcp, text='WoW Forever only').pack(side='left', padx=(0, 8))
-        ttk.Button(self.tcp, text='Use TCP for next launch', command=self.preference).pack(side='left')
-        ttk.Button(self.tcp, text='Undo TCP', command=lambda: self.preference(True)).pack(side='left', padx=8)
-        if self.forever:
-            self.tcp.pack(anchor='w')
         self.window.after(300, self.poll)
         if ready and not (manage or setup):
             self.window.after_idle(self.launch)
@@ -133,8 +152,7 @@ class Desktop:
             self.close()
 
         self.launch_button.configure(text='Quit ExitLag', command=quit_running)
-        status = wow.status_text(self.state) if (self.state / 'forever-status.json').is_file() else 'ExitLag is running.'
-        self.show(status + '\n\nChanges to game mappings take effect next time you start ExitLag.')
+        self.show(routing.status_text(self.state) + '\n\nMapping changes take effect the next time you start ExitLag.')
 
     def configured(self):
         try:
@@ -158,64 +176,21 @@ class Desktop:
                 self.events.put(None)
         threading.Thread(target=work, daemon=True).start()
 
-    def preference(self, undo=False):
-        if not self.forever or self.busy or self.helper:
-            return
-        try:
-            result = wow.prepare_tcp(self.state, self.forever, undo)
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            messagebox.showerror('WoW Forever', 'Check the game path, settings and backup.', parent=self.window)
-            return
-        messagebox.showinfo('WoW Forever', result, parent=self.window)
-
     def games(self):
         if self.busy or self.helper:
             return
         try:
             State(self.state, create=True)
+            mappings = manual_mappings(self.state)
         except (OSError, ValueError) as error:
             messagebox.showerror('Setup directory', str(error)); return
-        dialog = tk.Toplevel(self.window); dialog.title('Game mappings'); dialog.minsize(680, 400)
+        dialog = tk.Toplevel(self.window); dialog.title('Advanced mappings'); dialog.minsize(680, 400)
         dialog.transient(self.window)
         dialog.grab_set()
-        ttk.Label(dialog, text='One mapping per line: game path, a Tab, then its Windows executable path.\nUse the executable that owns the game connection. A Wine-prefix mapping covers that whole prefix.', wraplength=640).pack(padx=16, pady=12, anchor='w')
+        ttk.Label(dialog, text='Select your game and apply routes in ExitLag. Only add a mapping here if ExitLag cannot identify the game. A Wine prefix mapping covers every app in that prefix.', wraplength=640).pack(padx=16, pady=12, anchor='w')
         editor = tk.Text(dialog, wrap='none', height=12); editor.pack(padx=16, fill='both', expand=True)
         path = self.state / 'games.map'
-        if path.exists():
-            editor.insert('1.0', path.read_text())
-        enabled = tk.BooleanVar(dialog, value=bool(self.forever))
-        selected_game = self.forever
-
-        def select_game():
-            nonlocal selected_game
-            if not enabled.get():
-                return
-            selected = filedialog.askopenfilename(title='Select _forever_/Wow.exe', parent=dialog,
-                                                  filetypes=[('WoW Forever', 'Wow.exe')])
-            if not selected:
-                enabled.set(False)
-                return
-            try:
-                exe = wow.game_executable(self.state, selected)
-                if not wow.mapped_prefixes(self.state, editor.get('1.0', 'end')):
-                    prefix = filedialog.askdirectory(title='Select the game’s Wine prefix (contains drive_c)', parent=dialog)
-                    if not prefix:
-                        enabled.set(False)
-                        return
-                    source = Path(prefix).resolve(strict=True)
-                    if (source == (self.state / 'prefix').resolve() or not (source / 'drive_c').is_dir()
-                            or any(c in str(source) for c in '\r\n\t')):
-                        raise ValueError('Choose the game’s Wine prefix containing drive_c, separate from ExitLag.')
-                    if editor.get('1.0', 'end-1c') and not editor.get('1.0', 'end-1c').endswith('\n'):
-                        editor.insert('end', '\n')
-                    editor.insert('end', f'wineprefix:{source}\t{wow.IDENTITY}\n')
-                selected_game = exe
-            except (OSError, ValueError, RuntimeError) as error:
-                enabled.set(False)
-                messagebox.showerror('WoW Forever', str(error), parent=dialog)
-
-        ttk.Checkbutton(dialog, text='Use WoW Forever compatibility mode (other games stay direct)',
-                        variable=enabled, command=select_game).pack(anchor='w', padx=16, pady=(8, 0))
+        editor.insert('1.0', mappings)
 
         def add(prefix=False):
             selected = (filedialog.askdirectory(title='Game Wine prefix', parent=dialog) if prefix else
@@ -226,31 +201,12 @@ class Desktop:
                     source = ('wineprefix:' if prefix else '') + str(Path(selected).resolve())
                     editor.insert('end', source + '\t' + identity + '\n')
         def save():
-            text = editor.get('1.0', 'end').strip() + '\n'
-            # Same parser used by the installed supervisor, running unprivileged here.
-            sys.path.insert(0, str(Path(__file__).parent))
-            from run_root import read_map
-            temporary = self.state / 'games.draft.map'
-            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, 'w') as output: output.write(text)
+            text = editor.get('1.0', 'end-1c').strip()
             try:
-                read_map(temporary, os.getuid())
-                game = wow.game_executable(self.state, selected_game) if enabled.get() else None
-                if game and not wow.mapped_prefixes(self.state, text):
-                    raise ValueError('Reselect WoW Forever to map the game’s Wine prefix.')
-                os.replace(temporary, path)
-                if game != self.forever or self.preference_error:
-                    wow.save_game(self.state, game)
-                self.forever = game
-                self.preference_error = False
-                if game:
-                    self.tcp.pack(anchor='w')
-                else:
-                    self.tcp.pack_forget()
+                write_mappings(path, text + '\n' if text else '')
                 dialog.destroy()
-            except Exception as error:
-                messagebox.showerror('Game mappings', str(error), parent=dialog)
-                temporary.unlink(missing_ok=True)
+            except (OSError, ValueError) as error:
+                messagebox.showerror('Advanced mappings', str(error), parent=dialog)
         controls = ttk.Frame(dialog); controls.pack(padx=16, pady=12, anchor='w')
         for label, command in [('Add executable…', lambda: add()), ('Add Wine prefix…', lambda: add(True)), ('Save', save)]:
             ttk.Button(controls, text=label, command=command).pack(side='left', padx=(0, 8))
@@ -258,13 +214,8 @@ class Desktop:
     def launch(self):
         if self.busy or self.helper:
             return
-        if self.preference_error:
-            self.show('Could not read the game preference. Review and save Configure games first.')
-            return
         if not self.configured():
             self.show('Complete setup using the official installer first.'); return
-        if not (self.state / 'games.map').is_file():
-            self.show('Configure the game you want to route first.'); self.games(); return
         try:
             self.lock = os.open(self.state / 'desktop.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
@@ -277,24 +228,19 @@ class Desktop:
             client = find_client(self.state / 'prefix')
             if client is None:
                 raise ValueError('The official ExitLag executable is missing.')
-            program = ROOT
-            if self.forever:
-                # A source checkout may use only an installed supervisor.
-                installed = (Path('/usr/local/lib/exitlag-bridge'), Path('/usr/lib/exitlag-bridge'))
-                if ROOT not in installed:
-                    program = next((p for p in installed if (p / 'installers/linux/run_root.py').is_file()), None)
-                    if program is None:
-                        raise ValueError('Install ExitLag Bridge before using the Forever adapter.')
-                if not wow.OWNER.is_file():
-                    raise ValueError('Build the Wine ownership check with bash installers/linux/build-owner.sh.')
-                game = wow.Game(self.state, self.forever)
-            payloads = program / 'installers/payloads'
+            # A source checkout may only authorize an installed supervisor.
+            program = ROOT if ROOT in INSTALLED else next(
+                (p for p in INSTALLED if (p / 'installers/linux/run_root.py').is_file()), None)
+            payloads = ROOT / 'installers/payloads'
             with Setup(self.state, payloads).lock():
                 profile = install_client_compat(self.state, client, payloads)
             if profile == 'preserved':
                 raise ValueError('Unrecognized Wine components were preserved. Check the private runtime.')
-            if self.forever:
-                self.adapter = wow.Session(self.state, game, payloads / 'WowClassic.exe')
+            # Use a private snapshot. Never turn a legacy, prefix-wide WoW
+            # alias into an identity for every application in Battle.net.
+            mapping = self.state / 'desktop.map'
+            write_mappings(mapping, manual_mappings(self.state))
+            self.adapter = routing.Session(self.state, payloads / 'WowClassic.exe')
             private_json(self.state / 'desktop-session.json', dict(pid=os.getpid(), start=starttime(os.getpid())))
             leasefd = os.open(self.state / 'desktop.lease', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
             with os.fdopen(leasefd, 'w') as output: output.write('run\n')
@@ -307,10 +253,12 @@ class Desktop:
         self.started = time.time()
         self.window.withdraw()
         try:
+            if program is None:
+                raise OSError('Install the Linux package before launching ExitLag.')
             self.helper = subprocess.Popen([
                 'pkexec', '/usr/bin/python3', '-I', str(program / 'installers/linux/run_root.py'),
                 '--uid', str(os.getuid()), '--parent', str(os.getpid()),
-                '--map', str(self.state / 'games.map'), '--lease', str(self.state / 'desktop.lease')
+                '--map', str(mapping), '--lease', str(self.state / 'desktop.lease')
             ], stdin=subprocess.DEVNULL)
         except OSError as error:
             self.stop_session()
@@ -382,6 +330,7 @@ class Desktop:
         if self.lock is None:
             return  # A second window must not remove the running launcher's lease.
         (self.state / 'desktop.lease').unlink(missing_ok=True)
+        (self.state / 'desktop.map').unlink(missing_ok=True)
         (self.state / 'desktop-session.json').unlink(missing_ok=True)
         if self.adapter:
             self.adapter.close()
@@ -410,29 +359,30 @@ def main():
     action.add_argument('--setup', action='store_true', help='Open the installer to update or repair the Windows client.')
     action.add_argument('--manage-games', action='store_true')
     action.add_argument('--quit', action='store_true')
-    action.add_argument('--forever-status', action='store_true', help='Check live WoW TCP relay counters.')
-    action.add_argument('--prepare-tcp', action='store_true', help='Request TCP for one closed-game launch.')
-    action.add_argument('--undo-tcp', action='store_true', help='Undo a pending TCP preference if unchanged.')
-    parser.add_argument('--forever', type=Path, metavar='WOW_EXE',
-                        help='Use the Wine socket companion for WoW Forever only. Other traffic stays direct.')
+    action.add_argument('--status', action='store_true', help='Show current session status.')
+    action.add_argument('--forever-status', dest='status', action='store_true', help=argparse.SUPPRESS)
+    # Old shortcuts can still launch normally. The only remaining game-file
+    # action is to undo a pending preference written by an earlier release.
+    action.add_argument('--undo-tcp', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--forever', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.forever_status:
-        print(wow.status_text(default_state()))
+    if args.status:
+        print(routing.status_text(default_state()))
         return
-    if args.prepare_tcp or args.undo_tcp:
+    if args.undo_tcp:
         try:
             state = default_state()
-            game = args.forever or wow.saved_game(state)
+            game = args.forever or routing.saved_game(state)
             if not game:
-                parser.error('Select WoW Forever in Configure games or specify --forever WOW_EXE')
-            print(wow.prepare_tcp(state, game, args.undo_tcp))
+                parser.error('Specify --forever WOW_EXE for this maintenance command.')
+            print(routing.undo_tcp(state, game))
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             raise SystemExit('Could not verify the game installation, settings, or backup.')
         return
     if args.quit:
         quit_session(default_state())
         return
-    Desktop(args.manage_games, args.forever, setup=args.setup).window.mainloop()
+    Desktop(args.manage_games, setup=args.setup).window.mainloop()
 
 
 if __name__ == '__main__':

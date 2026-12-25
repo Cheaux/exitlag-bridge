@@ -1,7 +1,8 @@
-"""Opt-in WoW Forever TCP routing using the Mac bridge's Wine socket companion.
+"""Linux TCP callbacks with automatic socket handling for a verified Wine game.
 
 Run as the game user. The installed Linux supervisor still owns NFQUEUE and
-DNAT. Only verified game connections can reach the private loopback forwarder.
+DNAT. Normal callbacks stay with ExitLag. Only matching game connections can
+reach the private loopback forwarder.
 SPDX-License-Identifier: GPL-3.0-only
 """
 import ipaddress
@@ -29,15 +30,17 @@ from bridge_setup.util import private_json, read_private
 IDENTITY = r'C:\Program Files (x86)\World of Warcraft\_forever_\Wow.exe'
 SO_ORIGINAL_DST = 80  # linux/netfilter_ipv4.h
 HELPER = ('127.0.0.1', 51900)
+PROC = Path('/proc')
 WINE_LOADERS = ('wine', 'wine64', 'wine-preloader', 'wine64-preloader')
 OWNER = ROOT / 'installers/linux/ForeverOwner.exe'
 if not OWNER.is_file():
     OWNER = ROOT / 'build/forever/ForeverOwner.exe'
 
 
-def prepare_tcp(state, executable, undo=False):
+def undo_tcp(state, executable):
+    """Only restore the exact pending change made by a previous launcher."""
     from forever_tcp import change_for
-    exe = Game(state, executable).exe
+    exe = game_executable(state, executable)
 
     def running():
         # Be conservative if any other user or Wine prefix has a live game.
@@ -46,23 +49,28 @@ def prepare_tcp(state, executable, undo=False):
             raise OSError('Process scan unavailable')
         return any(name.strip().lower() == b'wow.exe' for name in names)
 
-    return change_for(exe.parent / 'WTF/Config.wtf', exe, state, running, undo=undo)
+    return change_for(exe.parent / 'WTF/Config.wtf', exe, state, running, undo=True)
 
 
 def status_text(state):
     try:
-        report = read_private(state / 'forever-status.json')
+        try:
+            report = read_private(state / 'desktop-status.json')
+        except FileNotFoundError:
+            report = read_private(state / 'forever-status.json')  # prior running sessions
         if not isinstance(report, dict) or not 0 <= time.time() - report['updated'] < 15:
-            return 'The WoW Forever routing status is out of date.'
-        if report.get('helper_error') or report.get('companion_error'):
+            return 'The routing status is out of date.'
+        if report.get('helper_error'):
             return 'Routing needs attention. Quit and reopen ExitLag.'
         if not report.get('shim_connected'):
             return 'Waiting for ExitLag to finish signing in and analyzing routes.'
+        if report.get('companion_error'):
+            return 'The game connection could not be prepared. Check your route in ExitLag and reconnect.'
         if not report.get('companion'):
-            return 'ExitLag is connected. Open WoW Forever in Battle.net.'
+            return 'ExitLag is running. Choose a game and apply its route in the ExitLag dashboard.'
         if report.get('bidirectional'):
-            text = ("WoW Forever is using ExitLag.\n\n"
-                    f"Active two-way WoW connections    {report['bidirectional']}\n"
+            text = ("The game is using ExitLag.\n\n"
+                    f"Active two-way game connections    {report['bidirectional']}\n"
                     f"TCP connections relayed this session    {report['redirected']}\n"
                     f"Data sent    {report['relay_bytes_sent']:,} bytes\n"
                     f"Data received    {report['relay_bytes_received']:,} bytes")
@@ -71,10 +79,10 @@ def status_text(state):
             return text + '\n\nUDP and IPv6 traffic stay direct.'
         if report.get('active'):
             return 'A TCP route is open. Waiting for game traffic in both directions.'
-        return ('No active WoW Forever relay. Enable the Forever route in ExitLag, then reconnect in WoW.'
-                if report.get('game_tcp') else 'Ready. Apply the Forever route in ExitLag and connect in WoW.')
+        return ('No active game relay. Apply the route in ExitLag, then reconnect in the game.'
+                if report.get('game_tcp') else 'Ready. Apply your game route in ExitLag and connect.')
     except (OSError, ValueError, TypeError, KeyError):
-        return 'No live WoW Forever status. Enable WoW Forever in Configure games and launch ExitLag Bridge.'
+        return 'No live routing status. Open ExitLag to start a session.'
 
 
 def game_executable(state, executable):
@@ -86,52 +94,61 @@ def game_executable(state, executable):
 
 
 def saved_game(state):
-    """A missing preference always means ordinary Linux routing."""
+    """Read an old path only for explicitly requested TCP maintenance."""
     try:
         record = read_private(state / 'forever-game.json')
     except FileNotFoundError:
         return None
     if not isinstance(record, dict) or not isinstance(record.get('executable'), str):
         raise ValueError('Invalid game preference')
-    # Keep a moved installation visible in Configure games so it can be
-    # corrected or disabled. Game verifies the live path before launch.
     return Path(record['executable'])
 
 
-def save_game(state, executable):
-    private_directory(state)
-    record = state / 'forever-game.json'
-    if executable is None:
-        record.unlink(missing_ok=True)
-    else:
-        private_json(record, {'executable': str(game_executable(state, executable))})
-
-
-def mapped_prefixes(state, text):
-    prefixes = set()
-    for line in text.splitlines():
-        source, _, target = line.partition('\t')
-        if source.startswith('wineprefix:') and target.casefold() == IDENTITY.casefold():
-            prefix = Path(source.removeprefix('wineprefix:')).resolve(strict=True)
-            if prefix != (state / 'prefix').resolve() and prefix.is_dir():
-                prefixes.add(prefix)
-    return prefixes
+def processes():
+    try:
+        yield from PROC.iterdir()
+    except OSError:
+        # Keep normal callbacks available if process discovery is restricted.
+        return
 
 
 class Game:
     """Distinguish the real game from Battle.net and our other Wine prefix."""
 
-    def __init__(self, state, executable):
-        self.exe = game_executable(state, executable)
-        self.prefixes = mapped_prefixes(state, read_file(state / 'games.map', private=True, limit=65536).decode())
-        if not self.prefixes:
-            raise ValueError('Map the WoW Forever Wine prefix in Configure games first.')
+    def __init__(self, executable, prefix):
+        self.exe = executable
+        self.prefix = prefix
+
+    @classmethod
+    def running(cls, state):
+        """Identify the live game, independently of saved launcher settings."""
+        for proc in processes():
+            if not proc.name.isdecimal():
+                continue
+            try:
+                if (proc.stat().st_uid != os.getuid()
+                        or (proc / 'comm').read_bytes().strip().lower() != b'wow.exe'
+                        or (proc / 'exe').resolve(strict=True).name not in WINE_LOADERS):
+                    continue
+                # Only look up the prefix of a game candidate. Never retain
+                # the environment, command-line options or any login data.
+                exe = game_executable(state, (proc / 'cwd').resolve(strict=True) / 'Wow.exe')
+                prefix = game_prefix(proc, state)
+                if prefix is None:
+                    continue
+                candidate = cls(exe, prefix)
+                pid = int(proc.name)
+                if candidate.image(pid):
+                    return candidate, pid
+            except (OSError, RuntimeError, ValueError):
+                continue
+        return None, None
 
     def path(self, pid):
         return str(self.exe) if self.image(pid) else ''
 
-    def image(self, pid, prefix=None):
-        proc = Path('/proc') / str(pid)
+    def image(self, pid):
+        proc = PROC / str(pid)
         try:
             if proc.stat().st_uid != os.getuid() or (proc / 'comm').read_bytes().strip().lower() != b'wow.exe':
                 return ''
@@ -149,31 +166,25 @@ class Game:
             if (proc / 'cwd').resolve(strict=True) != self.exe.parent:
                 return ''
             if len(name) > 2 and name[1:3] == ':/':
-                matches = any((p / 'dosdevices' / name[:2].lower() / name[3:]).resolve() == self.exe
-                              for p in ([prefix] if prefix else self.prefixes))
+                matches = (self.prefix / 'dosdevices' / name[:2].lower() / name[3:]).resolve() == self.exe
             else:
                 matches = (self.exe.parent / name).resolve() == self.exe
             return name if matches else ''
         except (OSError, ValueError, RuntimeError):
             return ''
 
-    def find(self):
-        return next((int(p.name) for p in Path('/proc').iterdir()
-                     if p.name.isdigit() and self.path(p.name)), None)
-
     def server(self, pid):
         """Wine's server directory encodes the device and inode of its prefix."""
-        proc = Path('/proc') / str(pid)
+        proc = PROC / str(pid)
         try:
             if (proc.stat().st_uid != os.getuid() or
                     (proc / 'comm').read_bytes().strip() != b'wineserver' or
                     (proc / 'exe').resolve(strict=True).name != 'wineserver'):
                 return False
             directory = (proc / 'cwd').resolve(strict=True)
-            for prefix in self.prefixes:
-                info = prefix.stat()
-                if directory.name == f'server-{info.st_dev:x}-{info.st_ino:x}':
-                    return prefix
+            info = self.prefix.stat()
+            if directory.name == f'server-{info.st_dev:x}-{info.st_ino:x}':
+                return self.prefix
         except (OSError, ValueError, RuntimeError):
             pass
         return False
@@ -185,7 +196,7 @@ class Game:
             if inode:
                 if holds_socket(game_pid, inode):
                     return game_pid
-                for proc in Path('/proc').iterdir():
+                for proc in processes():
                     if proc.name.isdecimal() and self.server(proc.name) and holds_socket(proc.name, inode):
                         return int(proc.name)
                 break
@@ -198,7 +209,7 @@ class Game:
             prefix = self.server(server_pid)
             if not prefix or not OWNER.is_file():
                 return False
-            image = self.image(pid, prefix)
+            image = self.image(pid)
             loader = Path(f'/proc/{pid}/exe').resolve(strict=True)
             server = Path(f'/proc/{server_pid}/exe').resolve(strict=True)
             if not image or loader.name not in WINE_LOADERS or loader.parent != server.parent:
@@ -222,6 +233,24 @@ class Game:
             return result.returncode == 42
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             return False
+
+
+def game_prefix(proc, state):
+    """Read only WINEPREFIX from a same-user game, never the ExitLag prefix."""
+    with (proc / 'environ').open('rb') as source:
+        environment = source.read(131073)
+    if len(environment) > 131072:
+        return None
+    value = next((item.removeprefix(b'WINEPREFIX=') for item in environment.split(b'\0')
+                  if item.startswith(b'WINEPREFIX=')), None)
+    prefix = Path(os.fsdecode(value)) if value else Path.home() / '.wine'
+    if not prefix.is_absolute():
+        return None
+    prefix = prefix.resolve(strict=True)
+    if (prefix == (state / 'prefix').resolve() or prefix.stat().st_uid != os.getuid()
+            or not (prefix / 'drive_c').is_dir() or not (prefix / 'system.reg').is_file()):
+        return None
+    return prefix
 
 
 def socket_inode(local, remote, state='01', *, uid=None):
@@ -363,13 +392,82 @@ class GameBridge(wire.Bridge):
         self.count('unverified')
         return remote, None, ''
 
-    def reply(self, payload):
+    def reply(self, payload, helper=None):
         tag, _, pid, flags, direction, reserved, family, src, dst = wire.TCP_REQUEST.unpack(payload)
-        if (family == 2 and direction == 2 and reserved == bytes(3) and flags == 0x10
-                and self.consider(pid, wire.parse_address(src), wire.parse_address(dst))):
-            target = wire.address_bytes(('127.0.0.1', self.proxy_port))
-            return wire.TCP_REPLY.pack(tag, 1, flags | 0x200, target, 1, 1, 0, 0)
-        return wire.TCP_REPLY.pack(tag, 0, flags, dst, 0, 0, 0, 0)
+        direct = wire.TCP_REPLY.pack(tag, 0, flags, dst, 0, 0, 0, 0)
+        if (direction != 2 or reserved != bytes(3) or flags != 0x10 or family not in (2, 23)
+                or src[:2] != struct.pack('<H', family) or dst[:2] != src[:2]):
+            return direct
+        # Do not re-submit an outbound socket opened for an unchanged callback.
+        if pid == os.getpid():
+            return direct
+        if family == 2 and self.active_pid:
+            if self.consider(pid, wire.parse_address(src), wire.parse_address(dst)):
+                target = wire.address_bytes(('127.0.0.1', self.proxy_port))
+                return wire.TCP_REPLY.pack(tag, 1, flags | 0x200, target, 1, 1, 0, 0)
+        if helper is not None:
+            return self.standard_reply(helper, payload, tag) or direct
+        return direct
+
+    def standard_reply(self, helper, payload, tag):
+        """Keep native TCP callbacks intact, including strict helper PID resolution.
+
+        The helper processes nested lookups while waiting for this TCP response.
+        Keep the original tag, endpoint ID, family and both socket addresses.
+        Neither a game identity nor the socket companion is used on this path.
+        """
+        peer = self.current_peer()
+        # The native helper waits 300 ms. Never queue a SYN behind a slow game.
+        deadline = time.monotonic() + .24
+        if peer is None or not peer.lock.acquire(timeout=.05):
+            return None
+        try:
+            peer.sock.settimeout(.18)
+            wire.send_frame(peer.sock, wire.TCP_REQ, payload)
+            for _ in range(16):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('Client callback timed out')
+                peer.sock.settimeout(remaining)
+                kind, data = wire.receive_frame(peer.sock)
+                if kind == wire.PONG and not data:
+                    continue
+                if kind == wire.RESOLVE_REQ and len(data) == wire.RESOLVE_REQUEST.size:
+                    lookup_tag, _, reserved = wire.RESOLVE_REQUEST.unpack(data)
+                    if reserved:
+                        raise ValueError('Invalid process query')
+                    # Only the installed helper may translate a Linux PID.
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('Process lookup timed out')
+                    previous = helper.gettimeout()
+                    try:
+                        helper.settimeout(remaining)
+                        wire.send_frame(helper, kind, data)
+                        response, answer = wire.receive_frame(helper)
+                    finally:
+                        helper.settimeout(previous)
+                    if response != wire.RESOLVE_RESP or len(answer) < wire.RESOLVE_REPLY.size:
+                        raise ValueError('Missing process response')
+                    reply_tag, size, reserved = wire.RESOLVE_REPLY.unpack_from(answer)
+                    if (reply_tag != lookup_tag or reserved or size > 512
+                            or len(answer) != wire.RESOLVE_REPLY.size + size):
+                        raise ValueError('Invalid process response')
+                    wire.send_frame(peer.sock, response, answer)
+                    continue
+                if kind != wire.TCP_RESP or len(data) != wire.TCP_REPLY.size:
+                    raise ValueError('Unexpected client response')
+                reply_tag, verdict, _, _, _, _, r1, r2 = wire.TCP_REPLY.unpack(data)
+                if reply_tag != tag or r1 or r2 or verdict not in (0, 1, 2):
+                    raise ValueError('Invalid client response')
+                # The supervisor still validates the target before any redirect.
+                return data
+            raise ValueError('Too many nested messages')
+        except (OSError, EOFError, ValueError, struct.error):
+            self.drop_peer(peer)
+            return None
+        finally:
+            peer.lock.release()
 
 
 def connect_helper(token_file):
@@ -401,12 +499,12 @@ def connect_helper(token_file):
 
 
 class Session:
-    def __init__(self, state, game, binary):
-        self.state, self.game, self.binary = state, game, binary
+    def __init__(self, state, binary):
+        self.state, self.binary = state, binary
         self.companion = self.helper = self.service = self.folder = None
         self.threads = []
         self.stop = threading.Event()
-        self.status = state / 'forever-status.json'
+        self.status = state / 'desktop-status.json'
         self.failure = None
         self.last_report = None
         self.last_write = 0
@@ -414,10 +512,10 @@ class Session:
     def start(self, helper_token):
         private_directory(self.state)
         private_directory(self.state / 'sessions')
-        self.folder = Path(tempfile.mkdtemp(prefix='forever-', dir=self.state / 'sessions'))
+        self.folder = Path(tempfile.mkdtemp(prefix='desktop-', dir=self.state / 'sessions'))
         secret = secrets.token_bytes(32)
         wire.write_token(self.folder / 'client.token', secret)
-        self.service = GameBridge(secret, self.game)
+        self.service = GameBridge(secret, None)
         self.helper = connect_helper(helper_token)
         self.service.start()
         for target in (self.control, self.watch):
@@ -435,7 +533,7 @@ class Session:
                 if kind == wire.PING and not payload:
                     wire.send_frame(self.helper, wire.PONG)
                 elif kind == wire.TCP_REQ and len(payload) == wire.TCP_REQUEST.size:
-                    wire.send_frame(self.helper, wire.TCP_RESP, self.service.reply(payload))
+                    wire.send_frame(self.helper, wire.TCP_RESP, self.service.reply(payload, self.helper))
                 else:
                     raise ValueError('Unexpected Linux TCP helper frame')
         except (OSError, EOFError, ValueError, struct.error) as e:
@@ -466,17 +564,23 @@ class Session:
         try:
             while not self.stop.is_set():
                 current = self.companion
-                pid = (current.native_pid if current and self.game.path(current.native_pid)
-                       else self.game.find())
-                if current and (current.native_pid != pid or current.child.poll() is not None):
+                if current and (not self.service.game.path(current.native_pid)
+                                or current.child.poll() is not None):
                     self.retire()
-                if pid and not self.companion and time.monotonic() >= retry:
+                if not self.companion and time.monotonic() >= retry:
+                    game, pid = Game.running(self.state)
+                    if not pid:
+                        error = None
+                else:
+                    game, pid = None, None
+                if pid:
                     try:
-                        native = str(self.game.exe)
+                        native = str(game.exe)
                         self.companion = Companion({native: IDENTITY}, native=native, port=51903,
-                            resolver=self.game, native_pid=pid, state=self.state, binary=self.binary)
+                            resolver=game, native_pid=pid, state=self.state, binary=self.binary)
                         config = self.companion.start()
                         adapter = WineSocketAdapter.load(config, os.getuid(), [IDENTITY], 51903)
+                        self.service.game = game
                         self.service.socket_adapter = adapter
                         self.service.active_pid = pid
                         error = None
@@ -498,6 +602,9 @@ class Session:
         self.service.active_pid = None
         self.service.socket_adapter = None
         self.service.game_tcp = None
+        self.service.extra_servers.clear()
+        with self.service.pending_lock:
+            self.service.pending.clear()
         if self.companion:
             self.companion.close()
             self.companion = None

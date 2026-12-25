@@ -16,9 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'installers'))
 from bridge_setup.core import VERSION
 
-# Earlier builds shipped the bare upstream version. APT needs a newer
-# Debian revision to replace the desktop entry on those installations.
-DEB_VERSION = f'{VERSION}-1'
+# Upgrade the dashboard launcher and supervisor together on existing systems.
+DEB_VERSION = f'{VERSION}-2'
 
 FILES = ('backend/exitlag-netd', 'backend/run-tcp-redirect.sh', 'backend/runtime-guard.sh',
          'backend/nft-setup.sh', 'backend/nft-teardown.sh', 'installers/linux/app.py',

@@ -55,6 +55,13 @@ class Supervisor(unittest.TestCase):
 
     def tearDown(self): self.temporary.cleanup()
 
+    def test_empty_map_still_requires_private_owned_file(self):
+        self.path.write_bytes(b'')
+        self.assertEqual(module.read_map(self.path, os.getuid()), '')
+        self.path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            module.read_map(self.path, os.getuid())
+
     def test_map_is_data_not_a_root_command(self):
         text = module.read_map(self.path, os.getuid())
         self.assertIn('WowClassic.exe', text)

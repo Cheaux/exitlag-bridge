@@ -70,6 +70,61 @@ class ForeverRouting(unittest.TestCase):
         self.assertEqual(self.reply()[1], 0)
         self.assertFalse(self.bridge.pending)
 
+    def test_other_game_uses_normal_callback_while_companion_is_active(self):
+        # Use the exact same server. Only the socket owner differs.
+        request = b.TCP_REQUEST.pack(987, 611, 111, 0x10, 2, bytes(3), 2,
+                                     b.address_bytes(SOURCE), b.address_bytes(SERVER))
+        other = br'C:\Games\Another Game\Other.exe'
+        client, native = socket.socketpair()
+        answers = []
+        with client, native:
+            native.settimeout(2)
+            worker = threading.Thread(target=lambda: answers.append(self.bridge.reply(request, client)))
+            worker.start()
+            for pid, name in [(111, other), (0x7fffffff, b'')]:
+                kind, payload = b.receive_frame(native)
+                self.assertEqual((kind, payload), (b.RESOLVE_REQ, b.RESOLVE_REQUEST.pack(987, pid, 0)))
+                b.send_frame(native, b.RESOLVE_RESP, b.RESOLVE_REPLY.pack(987, len(name), 0) + name)
+            worker.join(timeout=2)
+            self.assertEqual(client.gettimeout(), None)
+        self.assertEqual(b.TCP_REPLY.unpack(answers[0]),
+                         (987, 1, 0x10, b.address_bytes(self.echo.endpoint), 0, 1, 0, 0))
+        self.assertEqual(self.shim.resolved, [other.decode(), ''])
+        self.assertEqual(self.shim.locals, [SOURCE])
+        self.assertFalse(self.adapter.bound)
+        self.assertFalse(self.bridge.pending)
+        self.assertEqual(self.reply()[1], 1)
+        self.assertEqual(self.bridge.pending[SOURCE, SERVER][1:], (123, 123))
+        self.assertFalse(self.shim.errors)
+
+    @mock.patch.object(f, 'original_destination', return_value=SERVER)
+    @mock.patch.object(f, 'socket_inode', return_value='321')
+    @mock.patch.object(f, 'holds_socket', return_value=True)
+    def test_no_selected_route_leaves_verified_game_direct(self, held, inode, destination):
+        # Keep both ends of the direct connection on loopback.
+        self.shim.target = None
+        connect = socket.create_connection
+
+        def loopback_only(endpoint, *args, **kwargs):
+            if endpoint == SERVER:
+                endpoint = self.echo.endpoint
+            self.assertEqual(endpoint[0], '127.0.0.1')
+            return connect(endpoint, *args, **kwargs)
+
+        with socket.socket() as game, mock.patch.object(socket, 'create_connection', side_effect=loopback_only) as dial:
+            game.settimeout(2)
+            game.bind(('127.0.0.1', 0))
+            reply = self.reply(src=game.getsockname())
+            self.assertEqual(b.parse_address(reply[3]), ('127.0.0.1', self.bridge.proxy_port))
+            game.connect(b.parse_address(reply[3]))
+            game.sendall(b'hi')
+            self.assertEqual(b.receive_exact(game, 2), b'hi')
+            self.assertEqual(self.shim.resolved, [f.IDENTITY, ''])
+            self.assertEqual(self.shim.locals, self.adapter.bound)
+            self.assertIn(mock.call(SERVER, timeout=5), dial.call_args_list)
+        report = self.bridge.snapshot()
+        self.assertEqual((report['direct'], report['redirected'], report['adapter_errors']), (1, 0, 0))
+
     def test_first_request_during_handshake_uses_acknowledged_peer(self):
         # Pause the IPC thread between sending ACK and publishing the peer.
         # Start the first game request while publication is still pending.
@@ -175,7 +230,7 @@ class ForeverRouting(unittest.TestCase):
         self.bridge.flows = [dict(relay=True, active=True, bytes_sent=32, bytes_received=22,
                                   original='192.0.2.11:3724', pid=123)]
         with tempfile.TemporaryDirectory() as tmp:
-            session = f.Session(Path(tmp), self.game, None)
+            session = f.Session(Path(tmp), None)
             session.service = self.bridge
             session.publish()
             raw = session.status.read_text()
@@ -193,28 +248,59 @@ class ForeverRouting(unittest.TestCase):
 
 
 class GameIdentity(unittest.TestCase):
-    def test_desktop_selection_is_private_and_excludes_the_companion(self):
+    def test_live_discovery_needs_no_mapping_checks_process_and_excludes_exitlag(self):
         with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp).resolve() / 'state'
-            game = state.parent / 'World of Warcraft/_forever_/Wow.exe'
+            home = Path(tmp).resolve()
+            state = home / 'state'
+            proc = home / 'proc' / '177'
+            proc.mkdir(parents=True)
+            prefix = home / 'wine prefix'
+            (prefix / 'drive_c').mkdir(parents=True)
+            (prefix / 'system.reg').touch()
+            (prefix / 'dosdevices').mkdir()
+            (prefix / 'dosdevices/z:').symlink_to('/')
+            game = home / 'example' / '_forever_' / 'Wow.exe'
             game.parent.mkdir(parents=True)
             game.touch()
-            self.assertIsNone(f.saved_game(state))
-            self.assertFalse(state.exists())
-            f.save_game(state, game)
-            self.assertEqual(f.saved_game(state), game)
-            self.assertFalse((state / 'forever-game.json').stat().st_mode & 0o077)
-            companion = state / 'prefix/drive_c/_forever_/Wow.exe'
-            companion.parent.mkdir(parents=True)
-            companion.touch()
-            with self.assertRaises(ValueError):
-                f.save_game(state, companion)
-            self.assertEqual(f.saved_game(state), game)
-            game.unlink()
-            with self.assertRaises(FileNotFoundError):
-                f.game_executable(state, f.saved_game(state))
-            f.save_game(state, None)
-            self.assertIsNone(f.saved_game(state))
+            loader = home / 'wine64-preloader'
+            loader.touch()
+            (proc / 'exe').symlink_to(loader)
+            (proc / 'cwd').symlink_to(game.parent)
+            (proc / 'comm').write_text('Wow.exe\n')
+            (proc / 'cmdline').write_bytes(b'Z:' + os.fsencode(game) + b'\0--other-args\0')
+            env = b'LANG=C\0WINEPREFIX=' + os.fsencode(prefix) + b'\0'
+            (proc / 'environ').write_bytes(env)
+            with mock.patch.object(f, 'PROC', proc.parent):
+                detected, pid = f.Game.running(state)
+                self.assertEqual((pid, detected.exe, detected.prefix), (177, game, prefix))
+                self.assertFalse(state.exists())
+                with mock.patch.object(f.os, 'getuid', return_value=os.getuid() + 1):
+                    self.assertEqual(f.Game.running(state), (None, None))
+                (proc / 'comm').write_text('Battle.net.exe')
+                self.assertEqual(f.Game.running(state), (None, None))
+                (proc / 'comm').write_text('Wow.exe')
+                (proc / 'cmdline').write_bytes(b'Other.exe\0' + os.fsencode(game) + b'\0')
+                self.assertEqual(f.Game.running(state), (None, None))
+                (proc / 'cmdline').write_bytes(b'Wow.exe\0')
+                self.assertEqual(f.Game.running(state)[1], pid)
+                (proc / 'environ').write_bytes(b'WINEPREFIX=relative\0')
+                self.assertEqual(f.Game.running(state), (None, None))
+                (proc / 'environ').write_bytes(env)
+                (prefix / 'system.reg').unlink()
+                self.assertEqual(f.Game.running(state), (None, None))
+                (prefix / 'system.reg').touch()
+                state.mkdir()
+                (state / 'prefix').symlink_to(prefix)
+                self.assertEqual(f.Game.running(state), (None, None))
+                (state / 'prefix').unlink()
+                private = state / 'prefix/drive_c/_forever_/Wow.exe'
+                private.parent.mkdir(parents=True)
+                private.touch()
+                (proc / 'cwd').unlink()
+                (proc / 'cwd').symlink_to(private.parent)
+                self.assertEqual(f.Game.running(state), (None, None))
+                self.assertFalse((state / 'games.map').exists())
+                self.assertFalse((state / 'forever-game.json').exists())
 
     def test_second_window_cannot_stop_running_session(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -226,51 +312,44 @@ class GameIdentity(unittest.TestCase):
             app.stop_session()
             self.assertEqual(lease.read_text(), 'run\n')
 
-    def test_preference_only_when_game_closed_and_undo_matches(self):
+    def test_legacy_undo_only_when_closed_and_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp).resolve()
             game = state / '_forever_' / 'Wow.exe'
             config = game.parent / 'WTF' / 'Config.wtf'
             config.parent.mkdir(parents=True)
             original = b'SET Test "1"\r\n'
-            config.write_bytes(original)
+            pending = original + b'SET useTCP "1"\r\n'
+            config.write_bytes(pending)
             game.touch()
-            prefix = state / 'launcher'
-            prefix.mkdir()
-            mapping = state / 'games.map'
-            mapping.write_text(f'wineprefix:{prefix}\t{f.IDENTITY}\n')
-            mapping.chmod(0o600)
+            backup = state / 'forever-tcp' / 'before.wtf'
+            backup.parent.mkdir(mode=0o700)
+            backup.write_bytes(original)
+            backup.chmod(0o600)
             with mock.patch.object(f.subprocess, 'check_output', return_value=b'Wow.exe\n'):
-                self.assertIn('Close WoW', f.prepare_tcp(state, game))
-                self.assertEqual(config.read_bytes(), original)
+                self.assertIn('Close WoW', f.undo_tcp(state, game))
+                self.assertEqual(config.read_bytes(), pending)
             with mock.patch.object(f.subprocess, 'check_output', return_value=b'wineserver\n'):
-                f.prepare_tcp(state, game)
-                self.assertEqual(config.read_bytes(), original + b'SET useTCP "1"\r\n')
-                f.prepare_tcp(state, game, undo=True)
+                modified = pending + b'SET Other "2"\r\n'
+                config.write_bytes(modified)
+                f.undo_tcp(state, game)
+                self.assertEqual(config.read_bytes(), modified)
+                config.write_bytes(pending)
+                f.undo_tcp(state, game)
                 self.assertEqual(config.read_bytes(), original)
 
     def test_reject_exitlag_prefix_and_wrong_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
-            game = state / '_forever_' / 'Wow.exe'
-            game.parent.mkdir()
-            game.touch()
-            private = state / 'prefix'
-            private.mkdir()
-            mapping = state / 'games.map'
-            mapping.write_text(f'wineprefix:{private}\t{f.IDENTITY}\n')
-            mapping.chmod(0o600)
-            with self.assertRaises(ValueError):
-                f.Game(state, game)
-            real = state / 'gamelauncher'
-            real.mkdir()
-            mapping.write_text(f'wineprefix:{real}\t{f.IDENTITY}\n')
-            self.assertEqual(f.Game(state, game).prefixes, {real.resolve()})
-            with self.assertRaises(ValueError):
-                f.Game(state, mapping)
-            mapping.chmod(0o644)
-            with self.assertRaises(ValueError):
-                f.Game(state, game)
+            private = state / 'prefix/drive_c/_forever_/Wow.exe'
+            private.parent.mkdir(parents=True)
+            private.touch()
+            wrong = state / '_retail_/Wow.exe'
+            wrong.parent.mkdir()
+            wrong.touch()
+            for exe in (private, wrong):
+                with self.assertRaises(ValueError):
+                    f.game_executable(state, exe)
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux TCP table')
     def test_real_inodes_must_match_both_endpoints_and_the_owner(self):
@@ -286,6 +365,83 @@ class GameIdentity(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
+    def test_authenticated_normal_callbacks_retain_request_and_dashboard_decision(self):
+        # Drive both sides of a real session. No game, saved mapping, account
+        # or administrator process is needed for the protocol exchange.
+        with tempfile.TemporaryDirectory() as tmp:
+            session = f.Session(Path(tmp), None)
+            client, native = socket.socketpair()
+            with native, mock.patch.object(f, 'connect_helper', return_value=client), \
+                    mock.patch.object(f.Game, 'running', return_value=(None, None)):
+                native.settimeout(2)
+                try:
+                    environment = session.start(None)
+                    secret = bytes.fromhex(Path(environment['EXITLAG_NETD_TOKEN'][2:]).read_text())
+                    with socket.create_connection(('127.0.0.1', session.service.ipc_port), timeout=2) as shim:
+                        b.send_frame(shim, b.HELLO_MSG, b.HELLO.pack(b.VERSION, 123, 0, secret))
+                        self.assertEqual(b.receive_frame(shim)[0], b.ACK_MSG)
+                        for tag, family, selected in [(42, 2, False), (64, 2, True), (89, 23, False)]:
+                            src = b.address_bytes(SOURCE) if family == 2 else b'\x17\0' + bytes(25) + b'\x01'
+                            dst = b.address_bytes(SERVER) if family == 2 else b'\x17\0' + bytes(25) + b'\x02'
+                            data = b.TCP_REQUEST.pack(tag, 710, 6123, 0x10, 2, bytes(3), family, src, dst)
+                            b.send_frame(native, b.TCP_REQ, data)
+                            self.assertEqual(b.receive_frame(shim), (b.TCP_REQ, data))
+                            lookup = b.RESOLVE_REQUEST.pack(tag + 1000, 6123, 0)
+                            b.send_frame(shim, b.RESOLVE_REQ, lookup)
+                            self.assertEqual(b.receive_frame(native), (b.RESOLVE_REQ, lookup))
+                            name = b'/usr/bin/game'
+                            answer = b.RESOLVE_REPLY.pack(tag + 1000, len(name), 0) + name
+                            b.send_frame(native, b.RESOLVE_RESP, answer)
+                            self.assertEqual(b.receive_frame(shim), (b.RESOLVE_RESP, answer))
+                            target = b.address_bytes(('127.0.0.1', 23451)) if selected else dst
+                            verdict = b.TCP_REPLY.pack(tag, selected, 0x10, target, 0, selected, 0, 0)
+                            b.send_frame(shim, b.TCP_RESP, verdict)
+                            self.assertEqual(b.receive_frame(native), (b.TCP_RESP, verdict))
+                        # A stale answer from a previous request must never select a route.
+                        b.send_frame(native, b.TCP_REQ, data)
+                        self.assertEqual(b.receive_frame(shim), (b.TCP_REQ, data))
+                        b.send_frame(shim, b.TCP_RESP, b.TCP_REPLY.pack(42, 1, 0x210, src, 1, 1, 0, 0))
+                        self.assertEqual(b.receive_frame(native), (b.TCP_RESP, verdict))
+                        self.assertIsNone(session.service.current_peer())
+                        b.send_frame(native, b.PING)
+                        self.assertEqual(b.receive_frame(native), (b.PONG, b''))
+                        self.assertFalse(session.failure)
+                        self.assertFalse(session.service.pending)
+                finally:
+                    session.close()
+
+    def test_watch_detects_then_retires_only_the_live_game(self):
+        game = mock.Mock()
+        game.exe = Path('/example/_forever_/Wow.exe')
+        game.path.return_value = ''
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(f.Game, 'running', side_effect=[(None, None), (game, 123), (None, None)]), \
+                mock.patch.object(f, 'Companion') as companion, \
+                mock.patch.object(f.WineSocketAdapter, 'load') as load:
+            session = f.Session(Path(tmp), None)
+            session.service = f.GameBridge(secrets.token_bytes(32), None)
+            self.addCleanup(session.close)
+            instance = companion.return_value
+            instance.native_pid = 123
+            instance.child.poll.return_value = None
+            seen = []
+
+            def tick(interval):
+                seen.append((session.service.active_pid, session.service.socket_adapter))
+                if len(seen) == 3:
+                    session.stop.set()
+
+            with mock.patch.object(session.stop, 'wait', side_effect=tick), \
+                    mock.patch.object(session.service, 'refresh_servers'):
+                session.watch()
+            self.assertEqual(seen, [(None, None), (123, load.return_value), (None, None)])
+            instance.start.assert_called_once()
+            instance.close.assert_called_once()
+            self.assertFalse(session.service.pending)
+            self.assertFalse(session.service.extra_servers)
+            self.assertFalse((session.state / 'games.map').exists())
+            self.assertFalse((session.state / 'forever-game.json').exists())
+
     def test_pending_tcp_row_without_an_inode_is_not_an_accepted_socket(self):
         local, remote = ('127.0.0.1', 9000), ('127.0.0.1', 9001)
         for owner, inode, expected in [('0', '0', None), ('1000', '123', None), ('0', '123', '123')]:
@@ -312,15 +468,15 @@ class SessionTests(unittest.TestCase):
     def test_no_game_heartbeat_direct_and_private_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
-            game = mock.Mock()
-            game.find.return_value = None
-            session = f.Session(state, game, None)
+            session = f.Session(state, None)
             client, server = socket.socketpair()
-            with server, mock.patch.object(f, 'connect_helper', return_value=client):
+            with server, mock.patch.object(f, 'connect_helper', return_value=client), \
+                    mock.patch.object(f.Game, 'running', return_value=(None, None)):
                 try:
                     server.settimeout(2)
                     env = session.start(None)
                     self.assertTrue(env['EXITLAG_NETD'].startswith('127.0.0.1:'))
+                    self.assertEqual(env['EXITLAG_MACOS_SAFE_QT_TIMERS'], '1')
                     token = Path(env['EXITLAG_NETD_TOKEN'].removeprefix('Z:'))
                     self.assertFalse(token.stat().st_mode & 0o077)
                     b.send_frame(server, b.PING)
