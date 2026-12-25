@@ -12,6 +12,15 @@ in Arch Linux and Ubuntu VMs. The [optional Forever mode](linux.md#wow-forever-o
 also carried two in-world TCP connections on Arch Linux.
 See the [Linux guide](linux.md) and [test results](compatibility.md).
 
+## Why is there only one ExitLag shortcut on Linux?
+
+**ExitLag** starts the bridge and the official Windows client together. After
+first-time setup, the normal shortcut skips the installer. The system may
+still ask you to authorize routing. Reopen **ExitLag** during a session for
+**Configure games…** or **Quit ExitLag**. Standard routing works independently
+of WoW Forever mode, which is off by default. See [launcher controls](linux.md#launcher-controls)
+for settings and client repairs.
+
 ## Which version should I use for “Wrong DLL present”?
 
 This error affected ExitLag 5.24.2 under Wine. The new compatibility files
@@ -84,12 +93,12 @@ NDIS driver is not available on these platforms.
 
 ## Do I need to run a routing script in Terminal?
 
-The packaged app starts the bridge and native helper. Open **ExitLag Bridge**,
-configure your game if needed, and apply its routes in the official ExitLag
-dashboard before making new game connections. The installed Linux helper uses a
-graphical polkit prompt. The Mac package installs an administrator helper during
-installation. Wine and the official client's account login run as the ordinary user.
-The shell commands elsewhere in the repository are for developer setups.
+The packaged app starts the bridge and native helper. Open **ExitLag** on Linux
+or **ExitLag Bridge** on Mac. Configure your game if needed and apply its
+routes in the official dashboard before starting a new game connection.
+The installed Linux helper uses a graphical polkit prompt. The Mac package
+installs an administrator helper during installation. Wine and the official
+client run as the ordinary user.
 
 ## Can it route native Linux, Wine and Proton games?
 

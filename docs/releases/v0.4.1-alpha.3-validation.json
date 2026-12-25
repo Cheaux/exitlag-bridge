@@ -1,0 +1,39 @@
+{
+  "release": "v0.4.1-alpha.3",
+  "status": "experimental",
+  "release_url": "https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.3",
+  "source_commit": "856e3495feb020a78a49495195768d4b38db94ad",
+  "ci_url": "https://github.com/Cheaux/exitlag-bridge/actions/runs/51841607744",
+  "source_privacy_ci_url": "https://github.com/Cheaux/exitlag-bridge/actions/runs/51841607769",
+  "linux_build": "linux-ubuntu-22.04",
+  "ci_artifact_sha256": "60254150330d3a93715d9a8bbb517ca88988423280adeb1ae91de0bcbca17b84",
+  "installer_validation": {
+    "ubuntu-22.04": "passed",
+    "ubuntu-24.04": "passed"
+  },
+  "release_checks": {
+    "installer_checksums_match_ci": true,
+    "matching_program_files_per_installer": 62,
+    "desktop_entries_per_installer": 1,
+    "desktop_name": "ExitLag",
+    "desktop_actions": 0,
+    "standard_routing_by_default": true,
+    "wow_forever_opt_in": true,
+    "configured_launch_setup_window_mapped": false,
+    "fresh_install_verified": true,
+    "upgrade_verified_from": "v0.4.1-alpha.2",
+    "upgrade_test_scope": "Isolated filesystems, portable script and dpkg without dependency resolution. Preserved fixture mappings and Wine data.",
+    "configured_launch_test_scope": "Xvfb with a sample non-WoW game, simulated authorization and client. No new live gameplay test.",
+    "bridge_source_matches_commit": true,
+    "wine_source_matches_ci": true,
+    "public_downloads_match_uploaded_files": true,
+    "official_client_bundled": false
+  },
+  "sha256": {
+    "SHA256SUMS": "f422c76e6fb382dc36aa7ce4cbeab0c3cfda7b154e77784d9b2c136672268595",
+    "exitlag-bridge-0.4.1-alpha.3-source.zip": "325b0b7f5748e43fc7f36d73ac56ac5ce148f56b6f4f1a5ec114f087f7ffa12f",
+    "exitlag-bridge-0.4.1-linux-x86_64.tar.gz": "f592bc2ec70658e6563f4c38eae6e84edc9d9c86bed0290032b2046a91acf1bd",
+    "exitlag-bridge-wine-source.tar.gz": "ed1a76d72ac2dc3b28a91489b3cd2875be5aa3a053b9bb6f8a72e276393afc05",
+    "exitlag-bridge_0.4.1-1_amd64.deb": "6e28cc86dc00cee9603cd2cf59a419737ad3b428a1bb600c9329cbabe1032f4d"
+  }
+}

@@ -26,14 +26,20 @@ Earlier versions supported World of Warcraft Classic Era gameplay on both platfo
 ## Install ExitLag Bridge on Linux or Mac
 
 For the official **ExitLag 5.25.0 x64** client, use the
-[Linux v0.4.1-alpha.2 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.2) or build the Mac installer from `main`.
+[Linux v0.4.1-alpha.3 release](https://github.com/Cheaux/exitlag-bridge/releases/tag/v0.4.1-alpha.3) or build the Mac installer from `main`.
 
 | Platform | Get Bridge 0.4.1 | Requirements |
 |---|---|---|
-| Linux x86_64 | [Portable archive](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge-0.4.1-linux-x86_64.tar.gz) · [Ubuntu package](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.2/exitlag-bridge_0.4.1_amd64.deb) · [Linux setup guide](docs/linux.md) | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
+| Linux x86_64 | [Portable archive](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.3/exitlag-bridge-0.4.1-linux-x86_64.tar.gz) · [Ubuntu package](https://github.com/Cheaux/exitlag-bridge/releases/download/v0.4.1-alpha.3/exitlag-bridge_0.4.1-1_amd64.deb) · [Linux setup guide](docs/linux.md) | [Arch and CachyOS](docs/arch-linux.md) use the portable archive. Ubuntu can use the archive or the Debian package. |
 | Apple Silicon Mac | [Build and install the Mac package](installers/README.md#macos). | macOS 15+, Rosetta and a supported WoW installation. Routing covers IPv4 TCP only. |
 
-First open shows **Download from ExitLag** and **Choose installer…** buttons.
+On Linux, open **ExitLag**. The single shortcut starts the bridge with
+standard routing. Choose your games in **Configure games…**. WoW Forever
+compatibility mode is optional and off by default. Once configured, open
+**ExitLag** again while it runs to change settings or quit.
+On Mac, open **ExitLag Bridge**.
+
+On first use, the launcher shows **Download from ExitLag** and **Choose installer…**.
 Use the download button to open the official site, then use the file picker to
 select the Windows `.exe` you downloaded. Complete the vendor wizard. Keep
 `C:\ExitLag` and leave **Launch ExitLag** unchecked. Sign in directly when you
