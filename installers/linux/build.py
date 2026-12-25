@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'installers'))
 from bridge_setup.core import VERSION
 
+# Earlier builds shipped the bare upstream version. APT needs a newer
+# Debian revision to replace the desktop entry on those installations.
+DEB_VERSION = f'{VERSION}-1'
+
 FILES = ('backend/exitlag-netd', 'backend/run-tcp-redirect.sh', 'backend/runtime-guard.sh',
          'backend/nft-setup.sh', 'backend/nft-teardown.sh', 'installers/linux/app.py',
          'installers/linux/run_root.py', 'installers/setup.py', 'LICENSE', 'THIRD_PARTY.md',
@@ -42,21 +46,12 @@ def populate(target):
 def desktop(prefix):
     return f'''[Desktop Entry]
 Type=Application
-Name=ExitLag Bridge
-Comment=Unofficial ExitLag compatibility launcher
+Name=ExitLag
 Exec=/usr/bin/python3 -I {prefix}/installers/linux/app.py
 Icon={prefix}/icon.svg
 Terminal=false
-Categories=Game;Network;
-Actions=Games;Quit;
-
-[Desktop Action Games]
-Name=Configure games
-Exec=/usr/bin/python3 -I {prefix}/installers/linux/app.py --manage-games
-
-[Desktop Action Quit]
-Name=Quit ExitLag Bridge
-Exec=/usr/bin/python3 -I {prefix}/installers/linux/app.py --quit
+StartupWMClass=exitlag.exe
+Categories=Game;
 '''
 
 
@@ -81,7 +76,7 @@ def main():
     (applications / 'exitlag-bridge.desktop').write_text(desktop('/usr/lib/exitlag-bridge'))
     control = deb / 'DEBIAN'; control.mkdir()
     (control / 'control').write_text(f'''Package: exitlag-bridge
-Version: {VERSION}
+Version: {DEB_VERSION}
 Architecture: amd64
 Maintainer: ExitLag Bridge contributors
 Section: games
@@ -107,13 +102,13 @@ exit 0
     (control / 'prerm').write_text('''#!/bin/sh
 set -eu
 if pgrep -f '/usr/lib/exitlag-bridge/installers/linux/(app|run_root).py' >/dev/null; then
-  echo 'Quit ExitLag Bridge before removing or upgrading it.' >&2
+  echo 'Quit ExitLag before removing or upgrading it.' >&2
   exit 1
 fi
 exit 0
 ''')
     (control / 'prerm').chmod(0o755)
-    subprocess.run(['dpkg-deb', '--root-owner-group', '--build', str(deb), str(output / f'exitlag-bridge_{VERSION}_amd64.deb')], check=True)
+    subprocess.run(['dpkg-deb', '--root-owner-group', '--build', str(deb), str(output / f'exitlag-bridge_{DEB_VERSION}_amd64.deb')], check=True)
     portable = staging / f'exitlag-bridge-{VERSION}-linux-x86_64'; portable.mkdir()
     populate(portable / 'program')
     shutil.copy2(ROOT / 'installers/linux/install.sh', portable / 'install.sh')

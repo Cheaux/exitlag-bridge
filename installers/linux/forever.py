@@ -55,7 +55,7 @@ def status_text(state):
         if not isinstance(report, dict) or not 0 <= time.time() - report['updated'] < 15:
             return 'The WoW Forever routing status is out of date.'
         if report.get('helper_error') or report.get('companion_error'):
-            return 'Routing needs attention. Quit and reopen ExitLag Bridge.'
+            return 'Routing needs attention. Quit and reopen ExitLag.'
         if not report.get('shim_connected'):
             return 'Waiting for ExitLag to finish signing in and analyzing routes.'
         if not report.get('companion'):

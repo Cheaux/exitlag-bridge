@@ -108,10 +108,24 @@ jobs:
         run: |
           umask 0002
           python3 installers/linux/build.py --output build/releases
+      - name: Verify one ExitLag menu entry in each installer
+        run: |
+          mkdir -p build/verify/{deb,portable}
+          dpkg-deb -x build/releases/*.deb build/verify/deb
+          tar -xf build/releases/*-linux-x86_64.tar.gz -C build/verify/portable
+          for dir in build/verify/deb build/verify/portable; do
+            test "$(find "$dir" -name '*.desktop' -printf '%f\n')" = exitlag-bridge.desktop
+            entry=$(find "$dir" -name '*.desktop')
+            grep -Fxq 'Name=ExitLag' "$entry"
+            grep -Fxq 'Categories=Game;' "$entry"
+            if grep -Eq '^Actions=|^\[Desktop Action ' "$entry"; then exit 1; fi
+          done
+          xvfb-run -a /usr/bin/python3 tests/test_desktop_ui.py build/verify/portable/*/program
       - name: Install the Debian package and exercise first-run UI
         run: |
-          dpkg-deb -f build/releases/exitlag-bridge_0.4.1_amd64.deb Depends | grep -Fq 'pkexec | policykit-1'
-          sudo apt-get install -y ./build/releases/exitlag-bridge_0.4.1_amd64.deb
+          dpkg-deb -f build/releases/*.deb Depends | grep -Fq 'pkexec | policykit-1'
+          dpkg --compare-versions "$(dpkg-deb -f build/releases/*.deb Version)" gt 0.4.1
+          sudo apt-get install -y ./build/releases/*.deb
           xvfb-run -a /usr/bin/python3 tests/test_desktop_ui.py /usr/lib/exitlag-bridge
       - name: Verify installed routing lifecycle in an isolated network namespace
         run: |

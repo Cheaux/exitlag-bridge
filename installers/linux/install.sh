@@ -8,7 +8,7 @@ for command in python3 nft pkexec curl; do command -v "$command" >/dev/null || {
 python3 -c 'import sys, tkinter; assert sys.version_info >= (3,10)' || { echo 'Install Python 3.10+ and its Tk package.' >&2; exit 1; }
 root=/usr/local/lib/exitlag-bridge
 if pgrep -f '/usr/local/lib/exitlag-bridge/installers/linux/(app|run_root).py' >/dev/null; then
-  echo 'Quit ExitLag Bridge before upgrading it.' >&2; exit 1
+  echo 'Quit ExitLag before upgrading it.' >&2; exit 1
 fi
 if [[ -e "$root" ]]; then
   [[ ! -L "$root" && -f "$root/.exitlag-bridge-program" ]] || { echo 'An unrelated installation exists at the target path.' >&2; exit 1; }
@@ -25,5 +25,5 @@ if [[ -e "$root" ]]; then mv -- "$root" "$root.previous"; fi
 mv -- "$staging" "$root"
 install -m 644 "$here/exitlag-bridge.desktop" /usr/share/applications/exitlag-bridge.desktop
 if [[ -d "$root.previous" ]]; then rm -rf -- "$root.previous"; fi
-echo 'Installed. Open ExitLag Bridge from your applications menu as your ordinary user.'
-echo 'Download the official ExitLag .exe yourself when setup opens.'
+echo 'Installed. Open ExitLag from your applications menu as your ordinary user.'
+echo 'First use requires the official ExitLag installer. Open ExitLag again while running for settings and Quit.'

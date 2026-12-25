@@ -3,9 +3,7 @@
 SPDX-License-Identifier: GPL-3.0-only
 """
 import argparse
-import atexit
 import fcntl
-import json
 import os
 from pathlib import Path
 import queue
@@ -26,15 +24,40 @@ from bridge_setup.client_compat import install_client_compat
 from bridge_setup.util import State, private_json, read_private
 import forever as wow
 
+ROUTING_TOKEN = Path('/run/exitlag-linux/ipc.token')
+
 
 def starttime(pid):
     return (Path('/proc') / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
+def quit_session(state, expected=None):
+    """A status window must never quit a different, newer session."""
+    try:
+        record = read_private(state / 'desktop-session.json')
+        if expected is not None and record != expected:
+            return
+        pid = record['pid']
+        if (type(pid) is int and pid > 1 and pid != os.getpid()
+                and (Path('/proc') / str(pid)).stat().st_uid == os.getuid()
+                and starttime(pid) == record['start']):
+            os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+
+
+def wine_env(state):
+    env = os.environ.copy()
+    overrides = env.get('WINEDLLOVERRIDES', '')
+    env.update(WINEPREFIX=str(state / 'prefix'), WINEDEBUG='-all',
+               WINEDLLOVERRIDES=(overrides + ';' if overrides else '') + 'winemenubuilder.exe=')
+    return env
+
+
 class Desktop:
-    def __init__(self, manage=False, forever=None):
+    def __init__(self, manage=False, forever=None, setup=False):
         if os.geteuid() == 0:
-            raise SystemExit('Open ExitLag Bridge from your desktop as the game user')
+            raise SystemExit('Open ExitLag from your desktop as the game user')
         self.state = default_state()
         self.forever = forever
         self.preference_error = False
@@ -45,8 +68,10 @@ class Desktop:
                 self.preference_error = True
         self.adapter = None
         self.window = tk.Tk()
-        self.window.title('ExitLag Bridge')
-        self.window.minsize(570, 400)
+        # Keep a configured launch invisible, even while polkit is waiting.
+        self.window.withdraw()
+        self.window.title('ExitLag')
+        self.window.minsize(570, 200)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         signal.signal(signal.SIGTERM, lambda *_: self.window.after(0, self.close))
         self.events = queue.Queue()
@@ -56,20 +81,26 @@ class Desktop:
         self.started = None
         self.last_check = 0
         self.checking = False
-        self.message = tk.StringVar(value='Download the official Windows installer, then choose its .exe.')
+        self.message = tk.StringVar()
         box = ttk.Frame(self.window, padding=24); box.pack(fill='both', expand=True)
-        ttk.Label(box, text='ExitLag Bridge', font=('', 20, 'bold')).pack(anchor='w')
+        ttk.Label(box, text='ExitLag', font=('', 20, 'bold')).pack(anchor='w')
         ttk.Label(box, text='Unofficial Linux compatibility launcher').pack(anchor='w', pady=(0, 16))
         ttk.Label(box, textvariable=self.message, wraplength=510).pack(anchor='w', pady=8)
-        ttk.Label(box, text='Review the vendor terms in its wizard. Leave Launch ExitLag unchecked.\nYour account stays in your own private installation.', wraplength=510).pack(anchor='w', pady=8)
-        ttk.Label(box, text='If the wizard warns that its Windows NDIS driver could not install, click OK to continue. The bridge supplies native routing instead.', wraplength=510).pack(anchor='w', pady=8)
-        buttons = ttk.Frame(box); buttons.pack(anchor='w', pady=10)
-        ttk.Button(buttons, text='Download from ExitLag', command=lambda: webbrowser.open('https://www.exitlag.com/download')).pack(side='left', padx=(0, 8))
-        self.choose = ttk.Button(buttons, text='Choose installer…', command=self.install); self.choose.pack(side='left')
+        ready = self.configured()
+        if setup or not ready:
+            self.message.set('Download the official Windows installer, then choose its .exe.')
+            ttk.Label(box, text='Review the vendor terms in its wizard. Leave Launch ExitLag unchecked.\nYour account stays in your own private installation.', wraplength=510).pack(anchor='w', pady=8)
+            ttk.Label(box, text='If the wizard warns that its Windows NDIS driver could not install, click OK to continue. The bridge supplies native routing instead.', wraplength=510).pack(anchor='w', pady=8)
+            buttons = ttk.Frame(box); buttons.pack(anchor='w', pady=10)
+            ttk.Button(buttons, text='Download from ExitLag', command=lambda: webbrowser.open('https://www.exitlag.com/download')).pack(side='left', padx=(0, 8))
+            self.choose = ttk.Button(buttons, text='Choose installer…', command=self.install); self.choose.pack(side='left')
+        else:
+            self.message.set('Configure your games or launch ExitLag.')
         bottom = ttk.Frame(box); bottom.pack(anchor='w', pady=8)
         ttk.Button(bottom, text='Configure games…', command=self.games).pack(side='left', padx=(0, 8))
-        ttk.Button(bottom, text='Launch ExitLag', command=self.launch).pack(side='left', padx=(0, 8))
-        ttk.Button(bottom, text='Quit', command=self.close).pack(side='left')
+        self.launch_button = ttk.Button(bottom, text='Launch ExitLag', command=self.launch)
+        self.launch_button.pack(side='left', padx=(0, 8))
+        ttk.Button(bottom, text='Close', command=self.close).pack(side='left')
         self.tcp = ttk.Frame(box)
         ttk.Label(self.tcp, text='WoW Forever only').pack(side='left', padx=(0, 8))
         ttk.Button(self.tcp, text='Use TCP for next launch', command=self.preference).pack(side='left')
@@ -77,10 +108,33 @@ class Desktop:
         if self.forever:
             self.tcp.pack(anchor='w')
         self.window.after(300, self.poll)
-        if manage:
-            self.window.after(100, self.games)
-        elif self.configured():
-            self.window.after(100, self.launch)
+        if ready and not (manage or setup):
+            self.window.after_idle(self.launch)
+        else:
+            self.window.deiconify()
+            if manage:
+                self.window.after(100, self.games)
+
+    def show(self, text):
+        self.message.set(text)
+        self.window.deiconify()
+
+    def show_running(self):
+        try:
+            session = read_private(self.state / 'desktop-session.json')
+            if not isinstance(session, dict) or 'pid' not in session or 'start' not in session:
+                raise ValueError('Missing session identity')
+        except (OSError, ValueError):
+            self.show('ExitLag is starting. Open it again in a moment.')
+            return
+
+        def quit_running():
+            quit_session(self.state, session)
+            self.close()
+
+        self.launch_button.configure(text='Quit ExitLag', command=quit_running)
+        status = wow.status_text(self.state) if (self.state / 'forever-status.json').is_file() else 'ExitLag is running.'
+        self.show(status + '\n\nChanges to game mappings take effect next time you start ExitLag.')
 
     def configured(self):
         try:
@@ -205,26 +259,21 @@ class Desktop:
         if self.busy or self.helper:
             return
         if self.preference_error:
-            self.message.set('Could not read the game preference. Review and save Configure games first.')
+            self.show('Could not read the game preference. Review and save Configure games first.')
             return
         if not self.configured():
-            self.message.set('Complete setup using the official installer first.'); return
+            self.show('Complete setup using the official installer first.'); return
         if not (self.state / 'games.map').is_file():
-            self.message.set('Configure the game you want to route first.'); self.games(); return
-        self.lock = os.open(self.state / 'desktop.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            self.show('Configure the game you want to route first.'); self.games(); return
         try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(self.lock); self.lock = None
-            if (self.state / 'forever-status.json').is_file():
-                self.window.withdraw()
-                messagebox.showinfo('ExitLag Bridge', wow.status_text(self.state), parent=self.window)
-                self.window.destroy()
+            self.lock = os.open(self.state / 'desktop.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(self.lock); self.lock = None
+                self.show_running()
                 return
-            self.message.set('ExitLag Bridge is already running. Quit it before switching modes.'); return
-        # An official client update can arrive after setup. Check the private
-        # Wine files before raising a routing authorization dialog or booting it.
-        try:
+            # Check for a private client update before authorizing routing.
             client = find_client(self.state / 'prefix')
             if client is None:
                 raise ValueError('The official ExitLag executable is missing.')
@@ -246,15 +295,17 @@ class Desktop:
                 raise ValueError('Unrecognized Wine components were preserved. Check the private runtime.')
             if self.forever:
                 self.adapter = wow.Session(self.state, game, payloads / 'WowClassic.exe')
+            private_json(self.state / 'desktop-session.json', dict(pid=os.getpid(), start=starttime(os.getpid())))
+            leasefd = os.open(self.state / 'desktop.lease', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(leasefd, 'w') as output: output.write('run\n')
         except (OSError, ValueError, RuntimeError, TypeError) as error:
-            os.close(self.lock)
-            self.lock = None
-            self.message.set('Could not prepare the ExitLag client. ' + str(error))
+            if self.lock is not None:
+                os.close(self.lock); self.lock = None
+            self.adapter = None
+            self.show('Could not prepare the ExitLag client. ' + str(error))
             return
-        private_json(self.state / 'desktop-session.json', dict(pid=os.getpid(), start=starttime(os.getpid())))
-        leasefd = os.open(self.state / 'desktop.lease', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(leasefd, 'w') as output: output.write('run\n')
         self.started = time.time()
+        self.window.withdraw()
         try:
             self.helper = subprocess.Popen([
                 'pkexec', '/usr/bin/python3', '-I', str(program / 'installers/linux/run_root.py'),
@@ -263,9 +314,32 @@ class Desktop:
             ], stdin=subprocess.DEVNULL)
         except OSError as error:
             self.stop_session()
-            self.message.set('Could not start routing authorization. ' + str(error))
+            self.show('Could not start routing authorization. ' + str(error))
             return
-        self.message.set('Authorize routing in the system dialog. ExitLag will open when the helper is ready.')
+
+    def start_client(self):
+        try:
+            info = ROUTING_TOKEN.stat()
+        except FileNotFoundError:
+            info = None
+        if info is None or info.st_uid != os.getuid() or info.st_mtime < self.started:
+            if time.time() - self.started > 120:
+                raise RuntimeError('The routing helper did not start. Close and try again.')
+            return
+        client = find_client(self.state / 'prefix')
+        if client is None:
+            raise ValueError('The official ExitLag executable is missing.')
+        env = wine_env(self.state)
+        for name in list(env):
+            if name.startswith('EXITLAG_') or name in ('WINEDLLPATH', 'WINELOADER', 'QT_QUICK_BACKEND', 'QT_OPENGL'):
+                env.pop(name, None)
+        env.update(QSG_RHI_BACKEND='opengl', EXITLAG_NETD='127.0.0.1:51900', EXITLAG_NETD_TOKEN='Z:' + str(ROUTING_TOKEN))
+        if self.adapter:
+            env.update(self.adapter.start(ROUTING_TOKEN))
+        logfd = os.open(self.state / 'client.log', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(logfd, 'ab') as log:
+            self.client = subprocess.Popen([str(self.state / 'runtime/bin/wine'), str(client)], cwd=client.parent,
+                                           env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
     def poll(self):
         try:
@@ -281,42 +355,20 @@ class Desktop:
         except queue.Empty:
             pass
         if self.helper:
-            (self.state / 'desktop.lease').touch()
-            if self.helper.poll() is not None:
-                self.message.set('Routing stopped or authorization was cancelled. You can retry Launch ExitLag.')
+            try:
+                (self.state / 'desktop.lease').touch()
+                if self.helper.poll() is not None:
+                    raise RuntimeError('Routing stopped or authorization was cancelled. You can retry Launch ExitLag.')
+                if not self.client:
+                    self.start_client()
+            except (OSError, EOFError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                self.show('Could not run ExitLag. ' + str(error))
                 self.stop_session()
-                self.window.deiconify()
-            elif not self.client:
-                token = Path('/run/exitlag-linux/ipc.token')
-                if token.exists() and token.stat().st_uid == os.getuid() and token.stat().st_mtime >= self.started:
-                    client = find_client(self.state / 'prefix')
-                    env = os.environ.copy()
-                    for name in list(env):
-                        if name.startswith('EXITLAG_') or name in ('WINEDLLPATH', 'WINELOADER', 'QT_QUICK_BACKEND', 'QT_OPENGL'):
-                            env.pop(name, None)
-                    env.update(WINEPREFIX=str(self.state / 'prefix'), WINEDEBUG='-all', QSG_RHI_BACKEND='opengl', EXITLAG_NETD='127.0.0.1:51900', EXITLAG_NETD_TOKEN='Z:' + str(token))
-                    if self.adapter:
-                        try:
-                            env.update(self.adapter.start(token))
-                        except (OSError, EOFError, ValueError, RuntimeError) as error:
-                            self.message.set('Could not start the Forever adapter. ' + str(error))
-                            self.stop_session()
-                            self.window.after(500, self.poll)
-                            return
-                    logfd = os.open(self.state / 'client.log', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-                    with os.fdopen(logfd, 'ab') as log:
-                        self.client = subprocess.Popen([str(self.state / 'runtime/bin/wine'), str(client)], cwd=client.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-                    self.message.set('Forever only. Apply the WoW Forever route in ExitLag.' if self.adapter
-                                     else 'Routing is active. Select your game and apply its routes in ExitLag.')
-                    self.window.withdraw()
-                elif time.time() - self.started > 120:
-                    self.message.set('The routing helper did not start. Close and try again.')
-                    self.stop_session()
-            elif time.time() - self.started > 25 and time.time() - self.last_check > 5 and not self.checking:
+            if self.client and time.time() - self.started > 25 and time.time() - self.last_check > 5 and not self.checking:
                 self.last_check = time.time(); self.checking = True
                 def check_client():
                     try:
-                        env = os.environ.copy(); env.update(WINEPREFIX=str(self.state / 'prefix'), WINEDEBUG='-all')
+                        env = wine_env(self.state)
                         result = subprocess.run([str(self.state / 'runtime/bin/wine'), 'tasklist.exe', '/FI', 'IMAGENAME eq ExitLag.exe', '/NH'], env=env, capture_output=True, timeout=10)
                         if result.returncode == 0 and b'exitlag.exe' not in result.stdout.lower():
                             self.events.put(('client_closed',))
@@ -330,11 +382,12 @@ class Desktop:
         if self.lock is None:
             return  # A second window must not remove the running launcher's lease.
         (self.state / 'desktop.lease').unlink(missing_ok=True)
+        (self.state / 'desktop-session.json').unlink(missing_ok=True)
         if self.adapter:
             self.adapter.close()
             self.adapter = None
         if self.client:
-            env = os.environ.copy(); env.update(WINEPREFIX=str(self.state / 'prefix'), WINEDEBUG='-all')
+            env = wine_env(self.state)
             subprocess.run([str(self.state / 'runtime/bin/wine'), 'taskkill.exe', '/IM', 'ExitLag.exe', '/F'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             self.client = None
         if self.helper and self.helper.poll() is None:
@@ -354,6 +407,7 @@ class Desktop:
 def main():
     parser = argparse.ArgumentParser()
     action = parser.add_mutually_exclusive_group()
+    action.add_argument('--setup', action='store_true', help='Open the installer to update or repair the Windows client.')
     action.add_argument('--manage-games', action='store_true')
     action.add_argument('--quit', action='store_true')
     action.add_argument('--forever-status', action='store_true', help='Check live WoW TCP relay counters.')
@@ -376,15 +430,9 @@ def main():
             raise SystemExit('Could not verify the game installation, settings, or backup.')
         return
     if args.quit:
-        try:
-            record = read_private(default_state() / 'desktop-session.json')
-            pid = record['pid']
-            if (Path('/proc') / str(pid)).stat().st_uid == os.getuid() and starttime(pid) == record['start']:
-                os.kill(pid, signal.SIGTERM)
-        except (OSError, ValueError, KeyError):
-            pass
+        quit_session(default_state())
         return
-    Desktop(args.manage_games, args.forever).window.mainloop()
+    Desktop(args.manage_games, args.forever, setup=args.setup).window.mainloop()
 
 
 if __name__ == '__main__':
